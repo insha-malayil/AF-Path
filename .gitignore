@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Run outputs (created by the pipeline)
+/results/
+/logs/*
+!/logs/slurm/
+/logs/slurm/*
+!/logs/slurm/.gitkeep
+
+# CHARMM force-field files (downloaded by scripts/SMwST/prep/fetch_charmm_toppar.py; not redistributed)
+/reference/toppar/
+
+# Filled-in site settings (copy of configs/site.example.sh)
+site.env
+.DS_Store

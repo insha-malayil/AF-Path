@@ -1,0 +1,38 @@
+{
+  "basics": {
+    "plddt_threshold": 0,
+    "composite_metrics": [],
+    "full_index": {"start": 1, "end": 214}
+  },
+  "filter_criteria": [
+    {
+      "name": "q1_angle",
+      "type": "angle",
+      "description": "theta_NMP: NMP-CORE hinge angle (Ca atoms only)",
+      "indices": {
+        "domain1": [115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125],
+        "domain2": [35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55],
+        "hinge": [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100]
+      }
+    },
+    {
+      "name": "q2_angle",
+      "type": "angle",
+      "description": "theta_LID: LID-CORE hinge angle (Ca atoms only)",
+      "indices": {
+        "domain1": [179, 180, 181, 182, 183, 184, 185],
+        "domain2": [125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153],
+        "hinge": [115, 116, 117, 118, 119, 120, 121, 122, 123, 124]
+      }
+    },
+    {
+      "name": "dLN_distance",
+      "type": "distance",
+      "description": "LID-NMP inter-domain COM distance (trimmed domain COMs, Ca-only)",
+      "indices": {
+        "set1": [123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155],
+        "set2": [50, 51, 52, 53, 54, 55, 56, 57, 58, 59]
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "AF-Path: Sequence-Informed Initialization and Atomistic Refinement of Protein Conformational Transition Paths"
+type: software
+authors:
+  - family-names: Malayil
+    given-names: Insha
+  - family-names: Xing
+    given-names: Enming
+  - family-names: Cheng
+    given-names: Xiaolin
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/insha-malayil/AF-Path"

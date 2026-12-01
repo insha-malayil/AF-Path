@@ -1,0 +1,23 @@
+{
+  "basics": {
+    "plddt_threshold": 0,
+    "composite_metrics": [],
+    "full_index": {"start": 1, "end": 214}
+  },
+  "filter_criteria": [
+    {
+      "name": "rmsd_mobile",
+      "type": "rmsd",
+      "description": "Superpose on CORE (1-29, 60-121, 160-214), measure RMSD on NMP+LID (30-59, 122-159).",
+      "superposition_indices": [
+        {"start": 1, "end": 29},
+        {"start": 60, "end": 121},
+        {"start": 160, "end": 214}
+      ],
+      "rmsd_indices": [
+        {"start": 30, "end": 59},
+        {"start": 122, "end": 159}
+      ]
+    }
+  ]
+}

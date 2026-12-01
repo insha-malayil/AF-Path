@@ -1,0 +1,33 @@
+## Sampling Enrichment config: AdK apo (KAD_ECOLI)
+## Usage: python scripts/Sampling_Enrichment/01_run_enrichment.py examples/adk/configs/apo/sampling_config.yaml
+
+general:
+  msa_input: "examples/adk/inputs/apo/filtered_sequences_source_KAD.a3m"
+  output_dir: "results/adk/apo/Sampling_Enrichment/"
+  structure_metrics_config: "examples/adk/inputs/cv_definitions/geometric_config.json"
+  coverage_threshold: 0.7
+
+sampling:
+  num_sequences_N: 4000
+  group_size_m: 10
+  num_shuffles: 5
+
+prediction:
+  cuda_devices: "0,1"
+  num_models: 1
+  num_seeds: 1
+  num_recycle: 3
+  random_seed: 42
+
+enrichment:
+  max_rounds: 10
+  selection_percentile: 20
+  targets:
+    - name: "open_4AKE"
+      pdb_path: "examples/adk/inputs/apo/open_4ake.pdb"
+    - name: "closed_1AKE"
+      pdb_path: "examples/adk/inputs/apo/closed_1ake.pdb"
+  convergence:
+    rmsd_threshold: 0.5
+    mean_rmsd_delta: 0.1
+    stable_rounds: 2

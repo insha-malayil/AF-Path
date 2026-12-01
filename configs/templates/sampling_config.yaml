@@ -1,0 +1,56 @@
+## Sampling Enrichment config template
+## Copy to configs/<protein>/<variant>/sampling_config.yaml and replace every "<placeholder>" string.
+## CHOICE: a working value from the adenylate kinase (AdK) example; review it for your system.
+## Unmarked numbers are method parameters from the AdK example (apo and holo use the same ones).
+## Usage: python scripts/Sampling_Enrichment/01_run_enrichment.py configs/<protein>/<variant>/sampling_config.yaml
+
+general:
+  # Source MSA (.a3m); the first sequence is the query.
+  msa_input: "reference/<protein>/<variant>/filtered_sequences.a3m"
+  # Output folder (per-round folders and final/all_metrics_with_ref.csv; the path configs point here).
+  output_dir: "results/<protein>/<variant>/Sampling_Enrichment/"
+  # JSON listing the CVs computed for every predicted structure; also sets the residue range.
+  structure_metrics_config: "reference/<protein>/cv_definitions/<structure_metrics_config>.json"
+  # Keep MSA sequences that cover at least this fraction of the query (0-1).
+  coverage_threshold: 0.7
+  # CPU workers for structure analysis and CA-RMSD scoring; null = $SLURM_CPUS_PER_TASK, or 4 outside SLURM.
+  n_jobs: null
+
+sampling:
+  # CHOICE: sequences drawn per round from the filtered MSA or the enriched pool (4000 for AdK; scale to your MSA).
+  num_sequences_N: 4000
+  # Sequences per sub-MSA; each sub-MSA gives one ColabFold prediction set.
+  group_size_m: 10
+  # Independent random splits of the drawn sequences into groups, per round.
+  num_shuffles: 5
+  seed: null            # integer = repeatable MSA subsampling and shuffles; null = unseeded
+
+# ColabFold settings.
+prediction:
+  # Site-specific: comma-separated GPU ids per node; their count is the GPUs used per node.
+  cuda_devices: "0,1"
+  num_models: 1
+  num_seeds: 1
+  num_recycle: 3
+  random_seed: 42
+
+enrichment:
+  # Maximum enrichment rounds per target.
+  max_rounds: 10
+  # Each round keeps the lowest selection_percentile % by CA-RMSD to the target; their sub-MSAs seed the next round.
+  selection_percentile: 20
+  # End-state reference structures. The names are labels used by endpoint_A / endpoint_B in the path configs.
+  targets:
+    - name: "state_A"
+      pdb_path: "reference/<protein>/<variant>/<state_A>.pdb"
+    - name: "state_B"
+      pdb_path: "reference/<protein>/<variant>/<state_B>.pdb"
+  # Stop a target when its minimum CA-RMSD falls below rmsd_threshold, or when the mean CA-RMSD
+  # changes by less than mean_rmsd_delta for stable_rounds rounds.
+  convergence:
+    # CHOICE: minimum CA-RMSD to stop (A); 0.5 is the AdK example value (default 1.5).
+    rmsd_threshold: 0.5
+    # Change in mean CA-RMSD (A) counted as stable.
+    mean_rmsd_delta: 0.1
+    # Number of stable rounds before stopping.
+    stable_rounds: 2

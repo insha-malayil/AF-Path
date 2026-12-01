@@ -1,0 +1,8 @@
+{
+  "name": "core_domain_residues",
+  "description": "AdK CORE domain: the complement of NMP (30-59) and LID (122-159) within residues 1-214. Used as the Kabsch superposition set for the Cartesian convergence diagnostic.",
+  "full_index": {"start": 1, "end": 214},
+  "nmp_residues": [[30, 59]],
+  "lid_residues": [[122, 159]],
+  "core_residues": [[1, 29], [60, 121], [160, 214]]
+}

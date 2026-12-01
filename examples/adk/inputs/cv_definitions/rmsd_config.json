@@ -1,0 +1,21 @@
+{
+  "basics": {
+    "plddt_threshold": 0,
+    "composite_metrics": [],
+    "full_index": {"start": 1, "end": 214}
+  },
+  "filter_criteria": [
+    {
+      "name": "rmsd_open",
+      "type": "rmsd",
+      "description": "CA-RMSD to open state (4AKE)",
+      "ref_pdb": "examples/adk/inputs/apo/open_4ake.pdb"
+    },
+    {
+      "name": "rmsd_closed",
+      "type": "rmsd",
+      "description": "CA-RMSD to closed state (1AKE)",
+      "ref_pdb": "examples/adk/inputs/apo/closed_1ake.pdb"
+    }
+  ]
+}

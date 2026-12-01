@@ -1,0 +1,249 @@
+## Path A config: geometric CVs theta_NMP, theta_LID
+## Nodes: the apo Path A nodes with the ligand grafted on (no holo node selection)
+## Downstream: SMwST, umbrella sampling
+## Holo AdK with AP5A ligand
+## Usage (from the project root):
+##   Stage + graft:  python scripts/SMwST/prep/00_stage_nodes.py --graft-ligand results/adk/holo/Path_A examples/adk/configs/holo/path_a.yaml \
+##                       --selected-dir results/adk/apo/Path_A/Node_Selection/selected_nodes
+##   SMwST prep:     sbatch scripts/SMwST/prep/01_run_build_all.sh results/adk/holo/Path_A examples/adk/configs/holo/path_a.yaml
+##                   then 00_create_refs.py and 02_generate_colvars.py (see 01_run_build_all.sh)
+##   Holo node prep: sbatch scripts/SMwST/prep/submit_propagation.sh results/adk/holo/Path_A examples/adk/configs/holo/path_a.yaml 24
+##                   (START 24 = N-1: relaxes the seed node first, then propagates the ligand to nodes 23..0)
+##   SMwST run:      bash scripts/SMwST/slurm/submit_coordinator.sh results/adk/holo/Path_A examples/adk/configs/holo/path_a.yaml
+
+path_name: "Path_A"
+description: "Known geometric CVs: theta_NMP, theta_LID (holo AdK with AP5A)"
+
+system:
+  n_residues: 214
+  ref_open: "examples/adk/inputs/holo/open_holo.pdb"
+  ref_closed: "examples/adk/inputs/holo/closed_holo.pdb"
+
+cv:
+  type: "geometric"
+  names: ["theta_NMP", "theta_LID"]
+  definition_files:
+    theta_NMP: "examples/adk/inputs/cv_definitions/q1_config.json"
+    theta_LID: "examples/adk/inputs/cv_definitions/q2_config.json"
+
+# Node Selection (Phases 1-4)
+
+output_dir: "results/adk/holo/Path_A/Node_Selection"
+sampling_dir: "results/adk/apo/Sampling_Enrichment"
+metrics_csv: "results/adk/apo/Sampling_Enrichment/final/all_metrics_with_ref.csv"
+source_a3m: "examples/adk/inputs/holo/filtered_sequences_holo.a3m"
+
+# CV definition for node selection
+cv_source: "structure_metrics"
+structure_metrics_config: "examples/adk/inputs/cv_definitions/geometric_config.json"
+cv_columns: ["q1_angle", "q2_angle"]
+
+# Endpoints
+endpoint_A:
+  target: "open_4AKE"
+endpoint_B:
+  target: "closed_1AKE"
+
+# Phase 1: directed node selection
+node_selection:
+  num_intermediate_nodes: 23
+  plddt_threshold: 85.0
+  density_top_k: 5
+  ring_width: [0.85, 1.15]
+
+# Phase 2: per-node MSA purification
+node_voting:
+  rmsd_threshold: 1.0
+  max_structures: 2000
+  top_k: 16  # hybrid MSA size in Phase 3 (voting draws sequences_per_shuffle)
+  sequence_pool_size: 30
+  sequences_per_shuffle: 16
+  num_shuffles: 6
+  rmsd_structure_metrics_config: "examples/adk/inputs/cv_definitions/voting_rmsd_config.json"
+
+post_voting:
+  num_models: 5
+  num_seeds: 1
+  num_recycle: 3
+
+# Phase 3: sequence-space interpolation
+gap_analysis:
+  threshold_k: 1.0
+  min_purified_plddt: 70.0
+  drift_threshold_k: 1.0
+  cluster_representative: "mean"
+
+hybrid_msa:
+  enabled: true
+  ratios: [0.333, 0.667]
+  num_shuffles: 3
+  num_models: 5
+  num_seeds: 1
+  num_recycle: 3
+
+# Phase 4: final node replacement
+node_replacement:
+  plddt_threshold: 90.0
+  uniqueness: true
+
+n_jobs: -1
+
+# MD temperature (K) for every NAMD stage: preparation, string, umbrella sampling and MBAR.
+md:
+  temperature_K: 300
+
+prep:
+  solvate_padding: 20.0      # water padding around the protein (A)
+  align_nodes: true        # true: before box sizing, 00_align_nodes.py rigidly aligns every grafted node (protein + ligand) onto node_00 over align_selection
+  align_selection: "protein and name CA and (resid 1-6 or resid 14-22 or resid 24-29 or resid 80-88 or resid 99-114 or resid 178-202 or resid 204-213)"
+  ion_concentration: 0.15
+  his_patch_resids: [126, 134, 172]
+  # Holo node preparation (propagation_prep.py): step counts (2 fs steps) and restraints of
+  # the serial graft -> build -> minimize -> equilibrate -> hold -> basin-check chain per node.
+  propagation:
+    min_steps: [5000, 5000, 2000]                   # 03_minimize.namd stages
+    eq_steps: [75000, 12500, 37500, 37500, 37500]   # 04_equilibrate.namd: heating, NVT, NPT x 3
+    cveq_steps: 500000                              # 05_cv_equil.namd: 1 ns CV-restrained hold
+    extend_steps: 250000                            # +500 ps per hold extension while the basin check fails
+    max_extensions: 2
+    window_ps: 500.0                                # basin-check window at the end of the hold
+    ps_per_frame: 10.0                              # DCD output interval of the hold
+    lig_min_k: 5.0                                  # ligand restraint during minimization (kcal/mol/A^2)
+    min_stage1_k: 50.0                              # stage-1 backbone constraintScaling of 03_minimize.namd
+    ncpus: 4                                        # NAMD threads
+  # Settings of the 03-05 array chain (03/04/05_submit_*.sh, _gate_validate.sh); propagation_prep.py
+  # does not read them.
+  cv_equil:
+    steps: 300000               # hold length (steps) of 05_submit_cv_equil.sh
+  slurm:                        # sbatch --time that _gate_validate.sh passes to the next stage
+    time_minimize: "01:00:00"
+    time_equilibrate: "03:00:00"
+    time_cv_equil: "07:00:00"        # 300000 steps = 600 ps of colvars-restrained MD
+
+smwst:
+  max_iter: 120          # total SMwST iterations; the optional MAX_ITER argument of submit_coordinator.sh overrides it
+  num_images: 25
+  num_swarms: 40
+  num_swarm_steps: 2500
+  kappa: 0.2
+  force_constants: "fixed"
+  default_force_constant: 0.5
+  force_constant_overrides:
+    theta_NMP: 1.0
+    theta_LID: 1.0
+  anchor_endpoints:
+    enabled: true
+    force_constant: 5.0
+
+umbrella_sampling:
+  cases:
+    run1:
+      description: "Per-image US on the Cartesian spline: k_prod=5, N=100, 20 ns/window, last 5 ns analyzed. Starting states = minimize + thermalize only (no CV-equil dual bias). Production bias on the RMSD to each spline image."
+      cv_method: "rmsd_to_image"
+      # Adjacent images on the converged path are about 0.6 A apart.
+      n_images: 100
+      spline_bc: "natural"
+
+      # Starting states: stage 1 minimizes and stage 2 thermalizes (5 ps) each
+      # spline image under a CA restraint. cv_equil_ps = 0 skips stage 3 (MD
+      # under a CV bias plus a Cartesian bias), so cv_equil_k_cv and
+      # cv_equil_k_cart are only used when cv_equil_ps > 0.
+      cv_equil_ps: 0
+      cv_equil_k_cv: 50.0
+      cv_equil_k_cart: 10.0
+      cv_equil_minimize_steps: 5000
+      cv_equil_thermalize_ps: 5
+      cv_equil_ca_restraint_k: 100.0
+
+      force_constant: 5.0
+      simulation_ns: 20      # ns per window
+      equil_ns: 15           # leading ns per window discarded before MBAR (the last 5 ns are kept)
+      walltime: "24:00:00"   # SLURM wall time per window job (HH:MM:SS); fits the full window in one job
+
+ligand:
+  enabled: true
+  source_pdb: "examples/adk/inputs/holo/closed_holo.pdb"
+  resname: "AP5"
+  resid: 215
+  topology: "examples/adk/inputs/holo/ap5a_charged.str"   # charged (-5) AP5A; needs par_all36_na.prm + toppar_all36_na_nad_ppi.str in the NAMD templates
+  # US ligand treatment: "none" = free ligand in production, with zero-force monitor
+  # distances only; per-image equilibration holds the ligand heavy atoms at k=1 during its
+  # minimize + thermalize. "positional" = k=1 positional restraint on the ligand in production.
+  us_restraint: "none"
+  grafting:
+    # Rigid core (CA only) of open_4ake vs closed_1ake; the ligand source is superposed on each node on this core before grafting.
+    superimpose_selection: "protein and name CA and (resid 1-6 or resid 14-22 or resid 24-29 or resid 80-88 or resid 99-114 or resid 178-202 or resid 204-213)"
+  restraints:
+    type: "flat_bottom_distance"
+    apply_walls: false        # false: the two pocket distances are monitored only (zero-force colvars, free ligand)
+    pairs:
+      - protein_selection: "resid 30-35 and name CA"
+        ligand_selection: "name PA"
+        upper_wall: 5.0
+      - protein_selection: "resid 120-125 and name CA"
+        ligand_selection: "name PG"
+        upper_wall: 5.0
+    wall_constant: 10.0
+  # Per-node ligand pose check of the holo propagation prep
+  # (scripts/SMwST/prep/basin_check.py --config). Selections are MDAnalysis syntax;
+  # the criteria C1-C5 are described in the script's docstring.
+  basin_check:
+    core_selection: "name CA and (resid 1:29 or resid 68:117 or resid 161:214) and segid PROT"   # Cα set every frame is aligned on
+    ligand_heavy: "resname AP5 and not name H*"
+    ligand_groups:
+      anchor: "resname AP5 and name O1A O2A O3A O1B O2B O3B O1G O2G O3G O1D O2D O3D O1E O2E"   # ATP-side phosphate oxygens: must stay on >=1 anchor site (C1, C3)
+      trap: "resname AP5 and name C1J C2J C3J C4J C5J O4J O3J O2J O5J"                        # AMP ribose: checked for persistent contact with the trap site (C4)
+      pocket: "resname AP5 and name N9B C8B N7B C5B C6B N6B N1B C2B N3B C4B"                  # AMP adenine: COM distance to the pocket is the openness readout (C4, C5)
+    pocket_selection: "segid PROT and name CA and resid 30:67"     # AMP-binding domain Cα
+    trap_site_selection: "segid PROT and resid 84 and name OD1 OD2"   # Asp84 carboxylate
+    anchor_sites:                # label -> protein atoms; labels are the JSON site keys
+      Arg123: "segid PROT and resid 123 and name NH1 NH2 NE"
+      Arg156: "segid PROT and resid 156 and name NH1 NH2 NE"
+      Arg167: "segid PROT and resid 167 and name NH1 NH2 NE"
+      Lys13_NZ: "segid PROT and resid 13 and name NZ"
+      Ploop_bbN: "segid PROT and resid 7:13 and name N"
+    thresholds:
+      salt_cut_A: 3.5                 # anchor-group .. anchor-site contact (direct salt bridge)
+      tether_cut_A: 4.5               # loose first-shell contact accepted when the sites have receded (C3 tethered tier)
+      trap_cut_A: 3.5                 # trap-group .. trap-site contact
+      com_drift_floor_A: 0.5          # absolute floor for a significant ligand-COM shift (C1)
+      com_drift_k: 1.0                # COM shift counts as drift only if > k * its fluctuation (C1)
+      anchor_trend_tol_A_per_ns: 0.7  # nearest anchor distance trending faster than this = still settling or moving outward
+      anchor_bound_frac: 0.5          # fraction of the window an anchor site must be held (C3)
+      trap_frac: 0.7                  # trap-site occupancy above this (with the pocket group out of its band) = C4 FAIL
+      fallback_window_frac: 0.25      # window = last fraction of the trajectory when --window-ps does not fit
+    openness_band:               # pocket-group .. pocket distance band, linear in node index (C4, C5)
+      node0_center_A: 18.0       # node 0 (open end)
+      last_node_center_A: 7.5    # last node (closed end)
+      half_width_A: 5.0
+  # Joint protein+ligand medoid seed for holo Umbrella Sampling
+  # (scripts/Umbrella_Sampling/prep/refresh_ligand_medoid.py --config). Ligand heavy
+  # atoms come from basin_check.ligand_heavy, the Cα alignment set from system.n_residues.
+  medoid:
+    salt_bridge_sidechain_selection: "segid PROT and (resid 13 88 123 156 167) and not name H* and not backbone"   # protein half of the joint medoid selection
+    salt_bridge_probes:          # label -> charged side-chain tip; CSV column sb_<label> = its min distance to probe_target
+      Lys13: "segid PROT and resid 13 and name NZ"
+      Arg88: "segid PROT and resid 88 and name NH1 NH2 NE"
+      Arg123: "segid PROT and resid 123 and name NH1 NH2 NE"
+      Arg156: "segid PROT and resid 156 and name NH1 NH2 NE"
+      Arg167: "segid PROT and resid 167 and name NH1 NH2 NE"
+    probe_target: "resname AP5 and name O1A O2A O3A O1B O2B O3B O1G O2G O3G O1D O2D O3D O1E O2E"   # AP5A phosphate oxygens
+    mobility_groups:             # label -> ligand atoms; CSV column <label>_rmsf = RMSF of the group centroid
+      amp_end: "resname AP5 and name N9B C8B N7B C5B C6B N6B N1B C2B N3B C4B"
+      atp_end: "resname AP5 and name N9A C8A N7A C5A C6A N6A N1A C2A N3A C4A"
+
+slurm:
+  account: null            # null: sbatch uses SBATCH_ACCOUNT
+  coordinator:
+    cluster: null          # null: AFPATH_CPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_CPU_PARTITION, else the site default
+    time: "24:00:00"
+    cpus: 1
+  node_job:
+    cluster: null          # null: AFPATH_GPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_GPU_PARTITION, else the site default
+    time: "00:15:00"
+    gpus: 1
+    cpus_per_task: 4
+  max_retries: 3
+  poll_interval_s: 60

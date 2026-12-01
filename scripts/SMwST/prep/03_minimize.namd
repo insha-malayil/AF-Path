@@ -1,0 +1,118 @@
+# 03_minimize.namd
+# Three-stage minimization with decreasing backbone restraints.
+# Stage 1: backbone restrained at 50 kcal/mol/A^2
+# Stage 2: backbone restrained at 10 kcal/mol/A^2
+# Stage 3: no restraints
+#
+# All parameters passed via environment variables from 03_submit_minimize.sh (or propagation_prep.py).
+
+# ============================================================
+# Paths (from environment)
+# ============================================================
+set toppar_dir $env(TOPPAR_DIR)
+set struct_dir $env(STRUCT_DIR)
+set node_idx   $env(NODE_IDX)
+set min_steps1 $env(MIN_STEPS1)
+set min_steps2 $env(MIN_STEPS2)
+set min_steps3 $env(MIN_STEPS3)
+
+set node_label [format "node_%02d" $node_idx]
+puts "=== Minimizing $node_label ==="
+
+# ============================================================
+# Structure
+# ============================================================
+structure        $struct_dir/${node_label}_ion.psf
+coordinates      $struct_dir/${node_label}_ion.pdb
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm   on
+parameters       $toppar_dir/par_all36m_prot.prm
+parameters       $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files below
+# cover a nucleotide ligand; replace them if your ligand needs other parameter files.
+if { [info exists env(LIGAND_ENABLED)] && $env(LIGAND_ENABLED) == "true" } {
+    parameters   $env(LIGAND_TOPPAR)
+    parameters   $toppar_dir/par_all36_na.prm
+    parameters   $toppar_dir/toppar_all36_na_nad_ppi.str
+}
+mergeCrossterms  yes
+
+# ============================================================
+# Nonbonded
+# ============================================================
+exclude          scaled1-4
+1-4scaling       1.0
+switching        on
+switchdist       10.0
+cutoff           12.0
+pairlistdist     14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME              yes
+PMEGridSpacing   1.0
+source           $struct_dir/${node_label}_cell.dat
+wrapAll          on
+
+# ============================================================
+# Simulation settings
+# ============================================================
+timestep         1.0
+rigidBonds       water
+nonbondedFreq    1
+fullElectFrequency 2
+stepspercycle    10
+temperature      0
+
+# ============================================================
+# Output
+# ============================================================
+outputname       $struct_dir/${node_label}_min
+outputEnergies   500
+outputTiming     500
+
+# ============================================================
+# Backbone restraints (+ optional ligand restraint during minimize)
+# ============================================================
+# By default consKFile is the backbone-only constraints file. If MIN_CONSKFILE is
+# set (propagation_prep.py sets it to a combined backbone+ligand constraints PDB),
+# the grafted ligand pose is also held lightly while clashes are minimized away;
+# the ligand restraint is not used in the later steps.
+constraints      on
+consRef          $struct_dir/${node_label}_ion.pdb
+if { [info exists env(MIN_CONSKFILE)] } {
+    consKFile    $env(MIN_CONSKFILE)
+    puts "--- minimize constraints: $env(MIN_CONSKFILE) (combined backbone+ligand) ---"
+} else {
+    consKFile    $struct_dir/${node_label}_constraints.pdb
+}
+consKCol         B
+
+# ============================================================
+# Stage 1
+# ============================================================
+puts "--- Stage 1: $min_steps1 steps, backbone = 50 kcal/mol/A^2 ---"
+constraintScaling 50.0
+minimize         $min_steps1
+
+# ============================================================
+# Stage 2
+# ============================================================
+puts "--- Stage 2: $min_steps2 steps, backbone = 10 kcal/mol/A^2 ---"
+constraintScaling 10.0
+minimize         $min_steps2
+
+# ============================================================
+# Stage 3: no restraints
+# ============================================================
+puts "--- Stage 3: $min_steps3 steps, no restraints ---"
+constraintScaling 0.0
+minimize         $min_steps3
+
+puts "=== Minimization complete for $node_label ==="

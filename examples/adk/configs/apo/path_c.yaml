@@ -1,0 +1,191 @@
+## Path C config: RMSD CVs rmsd_open, rmsd_closed
+## Node selection: directed node selection (23 intermediates), then final node replacement (closest CV)
+## Downstream: SMwST, umbrella sampling
+## Usage (from the project root):
+##   Node selection: python scripts/Node_Preparation/run_node_selection.py examples/adk/configs/apo/path_c.yaml
+##   SMwST prep:     sbatch scripts/SMwST/prep/01_run_build_all.sh results/adk/apo/Path_C examples/adk/configs/apo/path_c.yaml
+##   SMwST run:      bash scripts/SMwST/slurm/submit_coordinator.sh results/adk/apo/Path_C examples/adk/configs/apo/path_c.yaml
+
+path_name: "Path_C"
+description: "RMSD-based CVs: RMSD to open and closed crystal structures"
+
+system:
+  n_residues: 214
+  ref_open: "examples/adk/inputs/apo/open_4ake.pdb"
+  ref_closed: "examples/adk/inputs/apo/closed_1ake.pdb"
+
+cv:
+  type: "rmsd"
+  names: ["rmsd_open", "rmsd_closed"]
+  definition_files:
+    rmsd_open: "examples/adk/inputs/cv_definitions/rmsd_open_config.json"
+    rmsd_closed: "examples/adk/inputs/cv_definitions/rmsd_closed_config.json"
+
+# Node Selection (Phases 1-4)
+
+output_dir: "results/adk/apo/Path_C/Node_Selection"
+sampling_dir: "results/adk/apo/Sampling_Enrichment"
+metrics_csv: "results/adk/apo/Sampling_Enrichment/final/all_metrics_with_ref.csv"
+source_a3m: "examples/adk/inputs/apo/filtered_sequences_source_KAD.a3m"
+
+# CV definition
+cv_source: "structure_metrics"
+structure_metrics_config: "examples/adk/inputs/cv_definitions/rmsd_config.json"
+cv_columns: ["rmsd_open", "rmsd_closed"]
+
+# Endpoints
+endpoint_A:
+  target: "open_4AKE"
+endpoint_B:
+  target: "closed_1AKE"
+
+# Phase 1: directed node selection
+node_selection:
+  num_intermediate_nodes: 23
+  plddt_threshold: 85.0
+  density_top_k: 5
+  ring_width: [0.85, 1.15]
+  # B/C: both CVs share units and scale, so distances are used in native units (no range scaling)
+  cv_normalisation: none
+
+# Phase 2: per-node MSA purification
+node_voting:
+  rmsd_threshold: 1.0
+  max_structures: 2000
+  top_k: 16  # hybrid MSA size in Phase 3 (voting draws sequences_per_shuffle)
+  sequence_pool_size: 30
+  sequences_per_shuffle: 16
+  num_shuffles: 6
+  rmsd_structure_metrics_config: "examples/adk/inputs/cv_definitions/voting_rmsd_config.json"
+
+post_voting:
+  num_models: 5
+  num_seeds: 1
+  num_recycle: 3
+
+# Phase 3: sequence-space interpolation
+gap_analysis:
+  threshold_k: 1.0
+  min_purified_plddt: 70.0
+  drift_threshold_k: 1.0
+  cluster_representative: "mean"
+
+hybrid_msa:
+  enabled: true
+  ratios: [0.333, 0.667]
+  num_shuffles: 3
+  num_models: 5
+  num_seeds: 1
+  num_recycle: 3
+
+# Phase 4: final node replacement
+node_replacement:
+  plddt_threshold: 90.0
+  uniqueness: true
+  same_cluster_tiebreak: 0.005  # penalty added to cross-cluster candidates' CV distance
+
+n_jobs: -1
+
+# MD temperature (K) for every NAMD stage: preparation, string, umbrella sampling and MBAR.
+md:
+  temperature_K: 300
+
+# SMwST Preparation
+
+prep:
+  solvate_padding: 15.0
+  ion_concentration: 0.15
+  his_patch_resids: [126, 134, 172]
+  minimize:
+    stage1_steps: 5000
+    stage2_steps: 5000
+    stage3_steps: 5000
+  equilibrate:
+    phase1_steps: 25000
+    phase2_steps: 25000
+    phase3_steps: 50000
+    phase4_steps: 50000
+    phase5_steps: 100000
+  cv_equil:
+    steps: 100000
+  slurm:
+    time_minimize: "01:00:00"
+    time_equilibrate: "03:00:00"
+    time_cv_equil: "02:00:00"
+    cpus_per_task: 4
+
+# SMwST Production
+
+smwst:
+  max_iter: 110          # total SMwST iterations; the optional MAX_ITER argument of submit_coordinator.sh overrides it
+  num_images: 25
+  num_swarms: 40
+  num_swarm_steps: 2500
+  kappa: 0.2
+  force_constants: "fixed"
+  default_force_constant: 60.0
+  force_constant_overrides:
+    rmsd_open: 60.0
+    rmsd_closed: 60.0
+  anchor_endpoints:
+    enabled: true
+    force_constant: 5.0
+
+# Umbrella Sampling
+
+umbrella_sampling:
+  cases:
+    run1:
+      description: "Per-image US on the Cartesian spline: k_prod=5, N=75, 10 ns/window, last 5 ns analyzed. Starting states = minimize + thermalize only (no CV-equil dual bias). Production bias on the RMSD to each spline image."
+      cv_method: "rmsd_to_image"
+      n_images: 75
+      spline_bc: "natural"
+
+      # Starting states: stage 1 minimizes and stage 2 thermalizes (5 ps) each
+      # spline image under a CA restraint. cv_equil_ps = 0 skips stage 3 (MD
+      # under a CV bias plus a Cartesian bias), so cv_equil_k_cv and
+      # cv_equil_k_cart are only used when cv_equil_ps > 0.
+      cv_equil_ps: 0
+      cv_equil_k_cv: 50.0
+      cv_equil_k_cart: 10.0
+      cv_equil_minimize_steps: 5000
+      cv_equil_thermalize_ps: 5
+      cv_equil_ca_restraint_k: 100.0
+
+      force_constant: 5.0
+      simulation_ns: 10      # ns per window
+      equil_ns: 5            # leading ns per window discarded before MBAR (the last 5 ns are kept)
+      walltime: "24:00:00"   # SLURM wall time per window job (HH:MM:SS); fits the full window in one job
+
+# Ligand (apo = disabled)
+
+ligand:
+  enabled: false
+  source_pdb: null
+  resname: null
+  resid: null
+  topology: null
+  grafting:
+    superimpose_selection: null
+  restraints:
+    type: "flat_bottom_distance"
+    pairs: []
+    wall_constant: 10.0
+
+# SLURM defaults for SMwST
+
+slurm:
+  account: null            # null: sbatch uses SBATCH_ACCOUNT
+  coordinator:
+    cluster: null          # null: AFPATH_CPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_CPU_PARTITION, else the site default
+    time: "24:00:00"
+    cpus: 1
+  node_job:
+    cluster: null          # null: AFPATH_GPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_GPU_PARTITION, else the site default
+    time: "00:15:00"
+    gpus: 1
+    cpus_per_task: 4
+  max_retries: 3
+  poll_interval_s: 60

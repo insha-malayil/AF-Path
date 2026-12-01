@@ -1,0 +1,185 @@
+# equil.namd
+# SMwST ramped-bias NPT equilibration of one string node (run before the swarms).
+#
+# Restrains the CVs to this iteration's string node (the centers the coordinator
+# wrote at the start of the iteration, i.e. the current string)
+# with harmonic restraints whose force constants ramp from 1/3 to the full target
+# over 3 stages (4 ps each, 12 ps total), so the node is moved to that center without
+# a sudden force jump. The output (equil.coor/.vel/.xsc) starts this iteration's swarms
+# and the next iteration's equilibration.
+#
+# All directory paths and CV definitions are set via env vars from the
+# coordinator's per-node env file, so this script is path-independent.
+
+# ============================================================
+# Node index and label
+# ============================================================
+if {[info exists env(NODE_IDX)]} {
+    set node_idx $env(NODE_IDX)
+} else {
+    set node_idx 0
+}
+set node_label [format "node_%02d" $node_idx]
+puts "=== SMwST equilibration: $node_label ==="
+
+# ============================================================
+# Paths
+# ============================================================
+set toppar_dir $env(TOPPAR_DIR)
+set struct_dir $env(STRUCT_DIR)
+
+set input_coor   $env(INPUT_COOR)
+set input_vel    $env(INPUT_VEL)
+set input_xsc    $env(INPUT_XSC)
+set output_dir   $env(OUTPUT_DIR)
+set colvars_conf $env(COLVARS_CONF)
+
+# CV names and force constants (from the per-node env file)
+set cv_names_list $env(CV_NAMES_LIST)
+set force_constants_list $env(FORCE_CONSTANTS_LIST)
+set num_cvs $env(NUM_CVS)
+
+# ============================================================
+# Structure
+# ============================================================
+structure        $struct_dir/${node_label}_ion.psf
+coordinates      $struct_dir/${node_label}_ion.pdb
+bincoordinates   $input_coor
+binvelocities    $input_vel
+extendedSystem   $input_xsc
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm   on
+parameters       $toppar_dir/par_all36m_prot.prm
+parameters       $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files below
+# cover a nucleotide ligand; replace them if your ligand needs other parameter files.
+if { [info exists env(LIGAND_TOPPAR)] } {
+    parameters   $env(LIGAND_TOPPAR)
+    parameters   $toppar_dir/par_all36_na.prm
+    parameters   $toppar_dir/toppar_all36_na_nad_ppi.str
+}
+mergeCrossterms  yes
+
+# ============================================================
+# Nonbonded
+# ============================================================
+exclude          scaled1-4
+1-4scaling       1.0
+switching        on
+switchdist       10.0
+cutoff           12.0
+pairlistdist     14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME              yes
+PMEGridSpacing   1.0
+wrapAll          on
+margin           5.0
+
+# ============================================================
+# Integrator
+# ============================================================
+timestep         2.0
+rigidBonds       all
+nonbondedFreq    1
+fullElectFrequency 2
+stepspercycle    10
+firsttimestep    0
+CUDASOAintegrate on
+
+# ============================================================
+# Thermostat
+# ============================================================
+langevin         on
+langevinDamping  1.0
+# Thermostat/barostat temperature (K): SIM_TEMP from the environment (config md.temperature_K), else 300.
+if {[info exists env(SIM_TEMP)]} {langevinTemp $env(SIM_TEMP)} else {langevinTemp     300}
+langevinHydrogen off
+
+# ============================================================
+# Barostat
+# ============================================================
+useGroupPressure      yes
+useFlexibleCell       no
+langevinPiston        on
+langevinPistonTarget  1.01325
+langevinPistonPeriod  100
+langevinPistonDecay   50
+if {[info exists env(SIM_TEMP)]} {langevinPistonTemp $env(SIM_TEMP)} else {langevinPistonTemp    300}
+
+# ============================================================
+# Output
+# ============================================================
+outputname       $output_dir/equil
+outputEnergies   2000
+outputTiming     2000
+restartfreq      2000
+dcdfreq          0
+dcdUnitCell      yes
+
+# ============================================================
+# Ligand positional restraints (holo systems only)
+# k is fixed at 1.0 kcal/mol/A^2, the default of prep.cv_equil.ligand_consref_k
+# used in prep/05_cv_equil.namd.
+# ============================================================
+if { [info exists env(LIGAND_CONSTRAINTS_PDB)] } {
+    constraints       on
+    consref           $env(LIGAND_CONSREF)
+    conskfile         $env(LIGAND_CONSTRAINTS_PDB)
+    conskcol          B
+    constraintScaling 1.0
+    puts "--- Ligand positional restraints ON (1.0 kcal/mol/A^2) ---"
+}
+
+# ============================================================
+# Collective variables
+# ============================================================
+colvars          on
+colvarsConfig    $colvars_conf
+
+# Ligand distance colvars (holo): upper walls or monitor-only, per config ligand.restraints.apply_walls
+if { [info exists env(LIGAND_COLVARS_CONF)] } {
+    colvarsConfig  $env(LIGAND_COLVARS_CONF)
+}
+
+# ============================================================
+# Ramped-bias equilibration loop
+# ============================================================
+set num_equil_stages  3
+set equil_stage_expon 1
+set steps_per_stage   2000
+
+puts "--- Ramped-bias equilibration: $num_equil_stages stages x $steps_per_stage steps ---"
+puts " CVs: $cv_names_list"
+puts " Target force constants: $force_constants_list"
+
+for {set stage 1} {$stage <= $num_equil_stages} {incr stage} {
+
+    set ramp_factor [expr {pow(1.0 - (double($num_equil_stages) - $stage) / $num_equil_stages, \
+                           $equil_stage_expon)}]
+
+    set diag " Stage $stage/$num_equil_stages: ramp=[format %.3f $ramp_factor]"
+
+    # Apply ramped force constant to each CV
+    foreach cv_name $cv_names_list k_max $force_constants_list {
+        set k_eff [expr {$ramp_factor * $k_max}]
+        colvarbias changeconfig restraint_${cv_name} "forceConstant $k_eff"
+        append diag " k_${cv_name}=[format %.4f $k_eff]"
+    }
+
+    puts $diag
+
+    if {[catch {run $steps_per_stage} errmsg]} {
+        puts "ERROR: equil stage $stage failed during run: $errmsg"
+        exit 1
+    }
+}
+
+puts "=== SMwST equilibration complete for $node_label ==="

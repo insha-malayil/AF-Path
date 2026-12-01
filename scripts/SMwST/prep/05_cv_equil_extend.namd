@@ -1,0 +1,147 @@
+# 05_cv_equil_extend.namd
+# Restart-based +N-step continuation of the CV-restrained NPT equilibration.
+# Reads node_NN_cveq.restart.{coor,vel,xsc,colvars.state} (last restart snapshot
+# written by 05_cv_equil.namd) and runs $cveq_steps more steps with the same
+# CV setup. Outputs go to node_NN_cveq_ext.* so the original _cveq.* files
+# are preserved.
+#
+# Env vars (set by propagation_prep.py, extend_hold):
+#   TOPPAR_DIR, STRUCT_DIR, NODE_IDX, CVEQ_STEPS
+#   FIRST_STEP (step counter to resume from = steps already run), RESTART_IN (optional, default cveq)
+#   LIGAND_ENABLED, LIGAND_TOPPAR, LIGAND_COLVARS_CONF (optional)
+#   LIG_CONSREF_K is read only when node_NN_ligand_constraints.pdb exists (ligand positional
+#   restraint); propagation_prep.py does not set it.
+
+# ============================================================
+# Paths
+# ============================================================
+set toppar_dir $env(TOPPAR_DIR)
+set struct_dir $env(STRUCT_DIR)
+set node_idx   $env(NODE_IDX)
+set cveq_steps $env(CVEQ_STEPS)
+set first_step $env(FIRST_STEP)
+# Which restart snapshot to resume from. Default "cveq" = the first 05 hold (first
+# extension). propagation_prep.py passes RESTART_IN=cveq_ext for a 2nd+ extension so
+# each extension resumes from the previous extension.
+set restart_in [expr {[info exists env(RESTART_IN)] ? $env(RESTART_IN) : "cveq"}]
+
+set node_label [format "node_%02d" $node_idx]
+puts "=== CV equilibration EXTENSION: $node_label (resume @ step $first_step, +$cveq_steps steps) ==="
+
+# ============================================================
+# Structure & restart
+# ============================================================
+structure        $struct_dir/${node_label}_ion.psf
+coordinates      $struct_dir/${node_label}_ion.pdb
+bincoordinates   $struct_dir/${node_label}_${restart_in}.restart.coor
+binvelocities    $struct_dir/${node_label}_${restart_in}.restart.vel
+extendedSystem   $struct_dir/${node_label}_${restart_in}.restart.xsc
+firsttimestep    $first_step
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm   on
+parameters       $toppar_dir/par_all36m_prot.prm
+parameters       $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files below
+# cover a nucleotide ligand; replace them if your ligand needs other parameter files.
+if { [info exists env(LIGAND_ENABLED)] && $env(LIGAND_ENABLED) == "true" } {
+    parameters   $env(LIGAND_TOPPAR)
+    parameters   $toppar_dir/par_all36_na.prm
+    parameters   $toppar_dir/toppar_all36_na_nad_ppi.str
+}
+mergeCrossterms  yes
+
+# ============================================================
+# Nonbonded
+# ============================================================
+exclude          scaled1-4
+1-4scaling       1.0
+switching        on
+switchdist       10.0
+cutoff           12.0
+pairlistdist     14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME              yes
+PMEGridSpacing   1.0
+wrapAll          on
+margin           5.0
+
+# ============================================================
+# Integrator
+# ============================================================
+timestep         2.0
+rigidBonds       all
+nonbondedFreq    1
+fullElectFrequency 2
+stepspercycle    10
+CUDASOAintegrate on
+
+# ============================================================
+# Thermostat (Langevin)
+# ============================================================
+langevin         on
+langevinDamping  1.0
+# Thermostat/barostat temperature (K): SIM_TEMP from the environment (config md.temperature_K), else 300.
+if {[info exists env(SIM_TEMP)]} {langevinTemp $env(SIM_TEMP)} else {langevinTemp     300}
+langevinHydrogen off
+
+# ============================================================
+# Barostat (Langevin piston, NPT)
+# ============================================================
+useGroupPressure      yes
+useFlexibleCell       no
+langevinPiston        on
+langevinPistonTarget  1.01325
+langevinPistonPeriod  100
+langevinPistonDecay   50
+if {[info exists env(SIM_TEMP)]} {langevinPistonTemp $env(SIM_TEMP)} else {langevinPistonTemp    300}
+
+# ============================================================
+# Output  (separate filenames so original _cveq.* are preserved)
+# ============================================================
+outputname       $struct_dir/${node_label}_cveq_ext
+outputEnergies   5000
+outputTiming     5000
+restartfreq      25000
+dcdfreq          5000
+dcdUnitCell      yes
+
+# ============================================================
+# Collective variables (same setup as part 1, restored from restart state)
+# ============================================================
+colvars          on
+colvarsConfig    $struct_dir/${node_label}_colvars.conf
+if { [info exists env(LIGAND_COLVARS_CONF)] } {
+    colvarsConfig  $env(LIGAND_COLVARS_CONF)
+}
+colvarsInput     $struct_dir/${node_label}_${restart_in}.restart.colvars.state
+
+# ============================================================
+# Ligand positional restraint (mirrors part 1 logic)
+# ============================================================
+if { [info exists env(LIGAND_ENABLED)] && $env(LIGAND_ENABLED) == "true"
+        && [file exists $struct_dir/${node_label}_ligand_constraints.pdb] } {
+    constraints       on
+    consRef           $struct_dir/${node_label}_ion.pdb
+    consKFile         $struct_dir/${node_label}_ligand_constraints.pdb
+    consKCol          B
+    constraintScaling $env(LIG_CONSREF_K)
+    puts "--- Ligand positional restraint ON (k=$env(LIG_CONSREF_K)) ---"
+} else {
+    puts "--- Ligand positional restraint OFF (free ligand: no constraints file) ---"
+}
+
+# ============================================================
+# Run
+# ============================================================
+puts "--- Running CV-restrained NPT EXTENSION ($cveq_steps additional steps) ---"
+run              $cveq_steps
+
+puts "=== CV equilibration EXTENSION complete for $node_label ==="

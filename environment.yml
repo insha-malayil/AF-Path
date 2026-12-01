@@ -1,0 +1,21 @@
+# Python environment for AF-Path, with the package versions the pipeline and its tests were run with.
+name: af_path
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11.13
+  - pip
+  - pip:
+      - numpy==1.26.4
+      - scipy==1.16.1
+      - pandas==1.5.3
+      - matplotlib==3.10.5
+      - MDAnalysis==2.8.0
+      - biopython==1.85
+      - scikit-learn==1.7.1
+      - joblib==1.5.1
+      - pymbar==4.0.3
+      - tqdm==4.66.5
+      - pyyaml==6.0.2
+      - pytest==8.3.4
+      - -e .

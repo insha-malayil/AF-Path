@@ -1,0 +1,198 @@
+# equil_image.namd
+# Per-image equilibration (stages 1-2: minimize + thermalize with CA pinned
+# to spline image). Stage 3 (dual-bias CV-equilibration MD) is conditionally
+# skipped when CVEQ_STEPS=0 (cv_equil_ps: 0 in the case config).
+#
+# Colvars must be enabled before the first run/minimize.
+# Force constants start at 0 during minimize/thermalize (stages 1-2) and are
+# set to their full values via `colvarbias changeconfig` in stage 3 when
+# that stage is enabled.
+#
+# Stage 1: minimize with CA position restraint, colvars at k=0
+# Stage 2: MD thermalize with CA restraint on, colvars at k=0
+# Stage 3: release CA, set CV biases to k_cv and rmsd_spline to k_cart, run dual-bias MD
+# (skipped when CVEQ_STEPS=0)
+#
+# All paths + force constants passed via env vars from equil_array.sbatch,
+# which prep/equil_images.py writes. Outputs: <OUTPUT_DIR>/image_<i>_eq.{coor,vel,xsc}.
+
+set image_idx $env(IMAGE_IDX)
+set node_idx $env(NODE_IDX)
+set toppar_dir $env(TOPPAR_DIR)
+set struct_dir $env(STRUCT_DIR)
+set output_dir $env(OUTPUT_DIR)
+
+set start_pdb $env(START_PDB)
+set start_coor $env(START_COOR)
+set start_vel $env(START_VEL)
+set start_xsc $env(START_XSC)
+
+set ca_restraint_pdb $env(CA_RESTRAINT_PDB)
+set ca_restraint_k $env(CA_RESTRAINT_K)
+
+set colvars_conf $env(COLVARS_CONF)
+
+set cv_bias_names [split $env(CV_BIAS_NAMES)]
+set k_cv $env(K_CV)
+set cart_bias $env(CART_BIAS_NAME)
+set k_cart $env(K_CART)
+
+set minimize_steps $env(MINIMIZE_STEPS)
+set thermalize_steps $env(THERMALIZE_STEPS)
+set cveq_steps $env(CVEQ_STEPS)
+
+set node_label [format "node_%02d" $node_idx]
+set image_label [format "image_%03d" $image_idx]
+puts "=== CV equilibration: $image_label (starting from $node_label) ==="
+
+# ============================================================
+# Structure
+# ============================================================
+structure $struct_dir/${node_label}_ion.psf
+coordinates $start_pdb
+bincoordinates $start_coor
+binvelocities $start_vel
+extendedSystem $start_xsc
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm on
+parameters $toppar_dir/par_all36m_prot.prm
+parameters $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files
+# are loaded for the nucleotide ligand (AP5A); change them for other ligands.
+if { [info exists env(LIGAND_TOPPAR)] } {
+    parameters $env(LIGAND_TOPPAR)
+    parameters $toppar_dir/par_all36_na.prm
+    parameters $toppar_dir/toppar_all36_na_nad_ppi.str
+    puts "--- Loaded ligand parameters: $env(LIGAND_TOPPAR) ---"
+}
+mergeCrossterms yes
+
+# ============================================================
+# Nonbonded
+# ============================================================
+exclude scaled1-4
+1-4scaling 1.0
+switching on
+switchdist 10.0
+cutoff 12.0
+pairlistdist 14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME yes
+PMEGridSpacing 1.0
+wrapAll on
+margin 5.0
+
+# ============================================================
+# Integrator
+# ============================================================
+timestep 2.0
+rigidBonds all
+nonbondedFreq 1
+fullElectFrequency 2
+stepspercycle 10
+firsttimestep 0
+CUDASOAintegrate on
+
+# ============================================================
+# Thermostat (Langevin)
+# ============================================================
+langevin on
+langevinDamping 1.0
+# Thermostat/barostat temperature (K): SIM_TEMP from the environment (config md.temperature_K), else 300.
+if {[info exists env(SIM_TEMP)]} {langevinTemp $env(SIM_TEMP)} else {langevinTemp 300}
+langevinHydrogen off
+
+# ============================================================
+# Barostat (Langevin piston, NPT)
+# ============================================================
+useGroupPressure yes
+useFlexibleCell no
+langevinPiston on
+langevinPistonTarget 1.01325
+langevinPistonPeriod 100
+langevinPistonDecay 50
+if {[info exists env(SIM_TEMP)]} {langevinPistonTemp $env(SIM_TEMP)} else {langevinPistonTemp 300}
+
+# ============================================================
+# Output
+# ============================================================
+outputname $output_dir/${image_label}_eq
+outputEnergies 5000
+outputTiming 5000
+restartfreq 25000
+dcdfreq 5000
+dcdUnitCell yes
+
+# ============================================================
+# Constraints (positional restraint from the B column of CA_RESTRAINT_PDB:
+# Cα, plus ligand heavy atoms at k=1 for holo; active during stages 1 and 2)
+# ============================================================
+constraints on
+consref $start_pdb
+conskfile $ca_restraint_pdb
+conskcol B
+constraintScaling 1.0
+
+# ============================================================
+# Colvars (enabled up front; force constants zeroed during stages 1-2,
+# set to full values for stage 3)
+# ============================================================
+colvars on
+colvarsConfig $colvars_conf
+
+# Ligand distance colvars (holo systems only)
+if { [info exists env(LIGAND_COLVARS_CONF)] } {
+    colvarsConfig $env(LIGAND_COLVARS_CONF)
+    puts "--- Ligand colvars loaded: $env(LIGAND_COLVARS_CONF) ---"
+}
+
+# Zero all biases for stages 1-2
+foreach nm $cv_bias_names {
+    colvarbias changeconfig $nm "forceConstant 0.0"
+    puts " zeroed bias: $nm"
+}
+colvarbias changeconfig $cart_bias "forceConstant 0.0"
+puts " zeroed bias: $cart_bias"
+
+# ============================================================
+# Stage 1: Minimize
+# ============================================================
+puts "--- Stage 1: minimize $minimize_steps steps (CA restraint on, colvars zeroed) ---"
+minimize $minimize_steps
+
+# ============================================================
+# Stage 2: Thermalize
+# ============================================================
+puts "--- Stage 2: thermalize $thermalize_steps steps (CA restraint on, colvars zeroed) ---"
+run $thermalize_steps
+
+# ============================================================
+# Stage 3: Release positional restraints, activate dual-bias
+# (skipped when $cveq_steps == 0; outputs reflect end of stage 2)
+# ============================================================
+if { $cveq_steps > 0 } {
+    puts "--- Stage 3: dual-bias CV-equil $cveq_steps steps ---"
+    constraintScaling 0.0
+
+    foreach nm $cv_bias_names {
+        colvarbias changeconfig $nm "forceConstant $k_cv"
+        puts " activated bias: $nm (k=$k_cv)"
+    }
+    colvarbias changeconfig $cart_bias "forceConstant $k_cart"
+    puts " activated bias: $cart_bias (k=$k_cart)"
+
+    run $cveq_steps
+    puts "=== CV equilibration complete for $image_label ==="
+} else {
+    puts "--- Stage 3 skipped (CVEQ_STEPS=0): using end-of-stage-2 state ---"
+    # Final state = end of stage 2.
+    puts "=== Minimize + thermalize complete for $image_label ==="
+}

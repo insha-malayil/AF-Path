@@ -1,0 +1,237 @@
+# swarm.namd
+# Unbiased swarm phase of SMwST for one string node. Runs NUM_SWARMS short
+# trajectories from the same starting state (this iteration's restrained
+# equilibration, equil.coor/.vel/.xsc) and writes their final CV values
+# to swarm_cvs.dat; the coordinator moves the node to their mean.
+#
+# CV names and count are passed via environment variables CV_NAMES_LIST
+# and NUM_CVS, allowing the same script to work with any set of CVs
+# (angle-based, PCA-based, etc.).
+#
+# All directory paths are set via env vars from the coordinator's per-node
+# env file (sourced by run_node.sh), so this script is path-independent.
+
+# ============================================================
+# Paths and environment variables
+# ============================================================
+set toppar_dir $env(TOPPAR_DIR)
+set struct_dir $env(STRUCT_DIR)
+
+if {[info exists env(NODE_IDX)]} {
+    set node_idx $env(NODE_IDX)
+} else {
+    set node_idx 0
+}
+set node_label [format "node_%02d" $node_idx]
+
+if {[info exists env(INPUT_COOR)]} {
+    set input_coor $env(INPUT_COOR)
+} else {
+    error "INPUT_COOR environment variable must be set (per-node env file written by smwst_coordinator.py)"
+}
+
+if {[info exists env(INPUT_VEL)]} {
+    set input_vel $env(INPUT_VEL)
+} else {
+    error "INPUT_VEL environment variable must be set (per-node env file written by smwst_coordinator.py)"
+}
+
+if {[info exists env(INPUT_XSC)]} {
+    set input_xsc $env(INPUT_XSC)
+} else {
+    error "INPUT_XSC environment variable must be set (per-node env file written by smwst_coordinator.py)"
+}
+
+if {[info exists env(OUTPUT_DIR)]} {
+    set output_dir $env(OUTPUT_DIR)
+} else {
+    error "OUTPUT_DIR environment variable must be set (per-node env file written by smwst_coordinator.py)"
+}
+
+if {[info exists env(COLVARS_CONF)]} {
+    set colvars_conf $env(COLVARS_CONF)
+} else {
+    error "COLVARS_CONF environment variable must be set (per-node env file written by smwst_coordinator.py)"
+}
+
+if {[info exists env(NUM_SWARMS)]} {
+    set num_swarms $env(NUM_SWARMS)
+} else {
+    set num_swarms 40
+}
+
+if {[info exists env(NUM_SWARM_STEPS)]} {
+    set num_swarm_steps $env(NUM_SWARM_STEPS)
+} else {
+    set num_swarm_steps 2500
+}
+
+# CV names (space-separated list from the per-node env file)
+if {[info exists env(CV_NAMES_LIST)]} {
+    set cv_names_list $env(CV_NAMES_LIST)
+} else {
+    error "CV_NAMES_LIST environment variable must be set (per-node env file written by smwst_coordinator.py)"
+}
+
+if {[info exists env(NUM_CVS)]} {
+    set num_cvs $env(NUM_CVS)
+} else {
+    error "NUM_CVS environment variable must be set (per-node env file written by smwst_coordinator.py)"
+}
+
+puts "=== SMwST swarm phase: $node_label ($num_cvs CVs) ==="
+puts " num_swarms=$num_swarms steps_per_swarm=$num_swarm_steps ([expr {$num_swarm_steps * 2.0 / 1000}] ps each)"
+puts " output_dir=$output_dir"
+puts " CVs: $cv_names_list"
+
+# ============================================================
+# Structure & coordinates
+# ============================================================
+structure        $struct_dir/${node_label}_ion.psf
+coordinates      $struct_dir/${node_label}_ion.pdb
+bincoordinates   $input_coor
+binvelocities    $input_vel
+extendedSystem   $input_xsc
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm   on
+parameters       $toppar_dir/par_all36m_prot.prm
+parameters       $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files below
+# cover a nucleotide ligand; replace them if your ligand needs other parameter files.
+if { [info exists env(LIGAND_TOPPAR)] } {
+    parameters   $env(LIGAND_TOPPAR)
+    parameters   $toppar_dir/par_all36_na.prm
+    parameters   $toppar_dir/toppar_all36_na_nad_ppi.str
+}
+mergeCrossterms  yes
+
+# ============================================================
+# Nonbonded (CHARMM36m)
+# ============================================================
+exclude          scaled1-4
+1-4scaling       1.0
+switching        on
+switchdist       10.0
+cutoff           12.0
+pairlistdist     14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME              yes
+PMEGridSpacing   1.0
+wrapAll          on
+margin           5.0
+
+# ============================================================
+# Integrator
+# ============================================================
+timestep         2.0
+rigidBonds       all
+nonbondedFreq    1
+fullElectFrequency 2
+stepspercycle    10
+firsttimestep    0
+CUDASOAintegrate on
+
+# ============================================================
+# Thermostat (Langevin)
+# ============================================================
+langevin         on
+langevinDamping  1.0
+# Thermostat/barostat temperature (K): SIM_TEMP from the environment (config md.temperature_K), else 300.
+if {[info exists env(SIM_TEMP)]} {langevinTemp $env(SIM_TEMP)} else {langevinTemp     300}
+langevinHydrogen off
+
+# ============================================================
+# Barostat (Langevin piston, NPT)
+# ============================================================
+useGroupPressure      yes
+useFlexibleCell       no
+langevinPiston        on
+langevinPistonTarget  1.01325
+langevinPistonPeriod  100
+langevinPistonDecay   50
+if {[info exists env(SIM_TEMP)]} {langevinPistonTemp $env(SIM_TEMP)} else {langevinPistonTemp    300}
+
+# ============================================================
+# Output
+# ============================================================
+outputname       $output_dir/swarm_scratch
+outputEnergies   $num_swarm_steps
+outputTiming     $num_swarm_steps
+restartfreq      0
+dcdfreq          0
+
+# ============================================================
+# Ligand positional restraints (holo systems only)
+# k is fixed at 1.0 kcal/mol/A^2, the default of prep.cv_equil.ligand_consref_k
+# used in prep/05_cv_equil.namd.
+# ============================================================
+if { [info exists env(LIGAND_CONSTRAINTS_PDB)] } {
+    constraints       on
+    consref           $env(LIGAND_CONSREF)
+    conskfile         $env(LIGAND_CONSTRAINTS_PDB)
+    conskcol          B
+    constraintScaling 1.0
+    puts "--- Ligand positional restraints ON (1.0 kcal/mol/A^2) ---"
+}
+
+# ============================================================
+# Collective variables
+# ============================================================
+colvars          on
+colvarsConfig    $colvars_conf
+
+# Zero all bias force constants for unbiased swarms
+foreach cv_name $cv_names_list {
+    colvarbias changeconfig restraint_${cv_name} "forceConstant 0.0"
+}
+
+puts "--- All $num_cvs CV bias force constants set to 0.0 (unbiased swarms) ---"
+
+# ============================================================
+# Swarm loop
+# ============================================================
+# Build header string for swarm_cvs.dat
+set header "# swarm_idx"
+foreach cv_name $cv_names_list {
+    append header " $cv_name"
+}
+
+set cvfile [open "$output_dir/swarm_cvs.dat" "w"]
+puts $cvfile $header
+
+checkpoint
+
+# Every swarm starts from the same checkpointed state (revert); the Langevin
+# thermostat's random forces make the trajectories diverge.
+for {set s 0} {$s < $num_swarms} {incr s} {
+    revert
+    if {[catch {run $num_swarm_steps} errmsg]} {
+        puts "ERROR: swarm $s failed during run: $errmsg"
+        close $cvfile
+        exit 1
+    }
+
+    # Read all CV values and write to file
+    set line "$s"
+    set diag " Swarm $s:"
+    foreach cv_name $cv_names_list {
+        set val [colvarvalue $cv_name]
+        append line " $val"
+        append diag " ${cv_name}=$val"
+    }
+
+    puts $cvfile $line
+    puts $diag
+}
+
+close $cvfile
+
+puts "=== Swarm phase complete for $node_label: $num_swarms trajectories written ==="

@@ -1,0 +1,300 @@
+## Path config template: geometric CVs (angles, distances or dihedrals between atom groups).
+## Copy to configs/<protein>/<variant>/<path>.yaml and fill it in for your system.
+## REQUIRED: you must set this value (left null here). Also replace every "<placeholder>" string.
+## CHOICE: a working value from the adenylate kinase (AdK) example; review it for your system.
+## Unmarked numbers are method parameters from the apo AdK example; keep them unless you have a
+## reason to change them.
+## One file drives node selection, SMwST preparation and production, and umbrella sampling.
+## Run order: see README.md.
+
+# Label for this path (e.g. "Path_A"), used in log and output names; same as <path_name> below.
+path_name: "<path_name>"
+# Free-text note (not read by the pipeline).
+description: "<free-text description of this path>"
+
+system:
+  # REQUIRED: number of protein residues, numbered from 1.
+  n_residues: null
+  # End-state reference PDBs: ref_open = endpoint_A (node_00), ref_closed = endpoint_B (node_<N-1>).
+  # The key names are fixed, whatever your states are called.
+  ref_open: "reference/<protein>/<variant>/<state_A>.pdb"
+  ref_closed: "reference/<protein>/<variant>/<state_B>.pdb"
+
+# CVs biased by SMwST. Each name maps to a JSON file that defines its atom groups.
+# Use the same names in cv.names, cv.definition_files and smwst.force_constant_overrides.
+cv:
+  type: "geometric"
+  names: ["<cv1>", "<cv2>"]
+  definition_files:
+    "<cv1>": "reference/<protein>/cv_definitions/<cv1_definition>.json"
+    "<cv2>": "reference/<protein>/cv_definitions/<cv2_definition>.json"
+
+# Node Selection (Phases 1-4)
+
+# Node selection output folder.
+output_dir: "results/<protein>/<variant>/<path_name>/Node_Selection"
+# Sampling Enrichment output folder (the structure pool).
+sampling_dir: "results/<protein>/<variant>/Sampling_Enrichment"
+# Metrics table of that run (<sampling_dir>/final/all_metrics_with_ref.csv if omitted).
+metrics_csv: "results/<protein>/<variant>/Sampling_Enrichment/final/all_metrics_with_ref.csv"
+# MSA that the purified and hybrid MSAs draw their sequences from.
+source_a3m: "reference/<protein>/<variant>/filtered_sequences.a3m"
+
+# CV space for node selection: "structure_metrics" reads the CVs listed in structure_metrics_config.
+cv_source: "structure_metrics"
+# JSON that defines the node-selection CVs and the residue range.
+structure_metrics_config: "reference/<protein>/cv_definitions/<structure_metrics_config>.json"
+# The two metrics-CSV columns (CV names in that JSON) that span the 2-D selection space.
+cv_columns: ["<cv1_column>", "<cv2_column>"]
+
+# End states: each target is a name in the sampling config (enrichment.targets), whose
+# reference row in metrics_csv gives the PDB and CVs. "state_A"/"state_B" match sampling_config.yaml.
+endpoint_A:
+  target: "state_A"
+endpoint_B:
+  target: "state_B"
+
+# Phase 1: directed node selection places the intermediate nodes in CV space.
+node_selection:
+  # CHOICE: number of intermediate nodes (23 in the AdK example); must equal smwst.num_images - 2.
+  num_intermediate_nodes: 23
+  # Minimum pLDDT for a pool structure to be a candidate.
+  plddt_threshold: 85.0
+  # The densest (KNN) of this many best-scoring candidates is chosen.
+  density_top_k: 5
+  # Candidates lie within [inner, outer] x the target step from the current node.
+  ring_width: [0.85, 1.15]
+  # cv_scaling: endpoint_span  # optional, for cv_columns in different units: divide each CV by its endpoint-to-endpoint difference
+  # cv_normalisation: range    # optional, CV distance in Phases 3-4: "range" divides by each CV's pool range, "none" uses native units
+
+# Phase 2: per-node MSA purification, then ColabFold on the purified MSAs.
+node_voting:
+  # Pool structures within this CA-RMSD (A) of a node vote with their MSA sequences.
+  rmsd_threshold: 1.0
+  # Maximum number of voting structures per node (lowest CA-RMSD first).
+  max_structures: 2000
+  top_k: 16  # number of sequences in each Phase 3 hybrid MSA
+  # Size of the pool of most frequent voted sequences.
+  sequence_pool_size: 30
+  # Sequences drawn at random from that pool into each purified MSA.
+  sequences_per_shuffle: 16
+  # Number of purified MSAs per node.
+  num_shuffles: 6
+  # JSON giving the residue selection for the voting RMSD.
+  rmsd_structure_metrics_config: "reference/<protein>/cv_definitions/<voting_rmsd_config>.json"
+
+# ColabFold settings for the purified MSAs.
+post_voting:
+  num_models: 5
+  num_seeds: 1
+  num_recycle: 3
+
+# Phase 3 (sequence-space interpolation): find gaps between adjacent purified nodes and fill them with hybrid MSAs.
+gap_analysis:
+  # A pair is a gap if its range-normalized CV distance exceeds mean + threshold_k * std.
+  threshold_k: 1.0
+  # Purified predictions below this pLDDT are ignored.
+  min_purified_plddt: 70.0
+  # A node has drifted if its cluster representative is beyond mean + drift_threshold_k * std from its Phase 1 position.
+  drift_threshold_k: 1.0
+  # How each node's purified cluster is summarized: "mean" or "best_plddt".
+  cluster_representative: "mean"
+
+hybrid_msa:
+  enabled: true
+  # Fractions of node_voting.top_k sequences taken from the first node of a gap pair.
+  ratios: [0.333, 0.667]
+  num_shuffles: 3
+  # Base seed: a pair's shuffles use random.Random(seed_base + index of its first node), recorded in manifest.csv.
+  seed_base: 42
+  num_models: 5
+  num_seeds: 1
+  num_recycle: 3
+
+# Phase 4 (final node replacement): replace each intermediate with the closest purified or hybrid prediction.
+node_replacement:
+  # Minimum pLDDT for a replacement candidate.
+  plddt_threshold: 90.0
+  # Use each prediction for at most one node.
+  uniqueness: true
+  same_cluster_tiebreak: 0.005  # penalty added to cross-cluster candidates' CV distance (in cv_normalisation units)
+
+# Parallel workers for Phase 1 (-1 = all cores).
+n_jobs: -1
+
+# MD temperature (K) for every NAMD stage and the MBAR analysis (300 K if this section is omitted).
+md:
+  temperature_K: 300
+
+# SMwST Preparation
+
+# Solvation, minimization and equilibration of every node (scripts/SMwST/prep/); MD steps are 2 fs.
+prep:
+  # Optional: superpose the node PDBs on node_00 before the box is sized (00_align_nodes.py).
+  # align_nodes: false
+  # Water padding around the protein (A); one box is sized to fit all nodes.
+  solvate_padding: 15.0
+  # Salt concentration (mol/L).
+  ion_concentration: 0.15
+  # REQUIRED: histidine residue IDs built as HSE, e.g. [12, 47] or [] for none; all other HIS are HSD.
+  his_patch_resids: null
+  # Minimization steps: stages 1-2 restrain the backbone (50, then 10 kcal/mol/A^2); stage 3 is free.
+  minimize:
+    stage1_steps: 5000
+    stage2_steps: 5000
+    stage3_steps: 5000
+  # Equilibration steps: NVT heating, NVT, then NPT with backbone restraints 10 -> 5 -> 1 -> 0.1 -> 0 kcal/mol/A^2.
+  equilibrate:
+    phase1_steps: 25000
+    phase2_steps: 25000
+    phase3_steps: 50000
+    phase4_steps: 50000
+    phase5_steps: 100000
+  # NPT steps with the CVs restrained at each node's values; the output starts SMwST.
+  cv_equil:
+    steps: 100000
+  # SLURM walltimes for prep steps 03-05 (03 is submitted by hand with --time) and NAMD threads (+p).
+  slurm:
+    time_minimize: "01:00:00"
+    time_equilibrate: "03:00:00"
+    time_cv_equil: "02:00:00"
+    cpus_per_task: 4
+
+# SMwST Production
+
+smwst:
+  # CHOICE: total number of SMwST iterations (200 if the key is absent); the MAX_ITER argument of submit_coordinator.sh overrides it.
+  max_iter: 120
+  # CHOICE: images on the string (= nodes, endpoints included; 25 in the AdK example).
+  num_images: 25
+  # Unbiased swarm trajectories per image per iteration.
+  num_swarms: 40
+  # MD steps per swarm trajectory.
+  num_swarm_steps: 2500
+  # Smoothing strength in [0, 1] applied to the string after each update.
+  kappa: 0.2
+  # "fixed" uses the values below; "adaptive" derives k from the swarm CV variance.
+  force_constants: "fixed"
+  # CHOICE: restraint force constant per CV, kcal/mol per (CV unit)^2 (deg for angles/dihedrals, A for distances).
+  default_force_constant: 0.5
+  # Per-CV force constants keyed by cv.names (AdK used 1.0 kcal/mol/deg^2 on two angles); others use the default.
+  force_constant_overrides:
+    "<cv1>": 1.0
+    "<cv2>": 1.0
+  # Harmonic CA-RMSD restraint (kcal/mol/A^2) holding the two end images at the reference structures.
+  anchor_endpoints:
+    enabled: true
+    force_constant: 5.0
+
+# Umbrella Sampling
+
+# One entry per US case; the case name is passed to the US scripts.
+umbrella_sampling:
+  cases:
+    run1:
+      # Free-text note (not read by the pipeline).
+      description: "<free-text description of this US case>"
+      # Bias: CA-RMSD to each spline image (the only supported method).
+      cv_method: "rmsd_to_image"
+      # REQUIRED: number of windows (= images from spline_images.py), evenly and closely spaced in CA-RMSD.
+      n_images: null
+
+      # Per-window starting states: stage 1 minimizes, stage 2 thermalizes under CA restraints,
+      # and optional stage 3 runs MD under a CV bias plus a Cartesian bias.
+      # Stage 3 length (ps); 0 skips stage 3.
+      cv_equil_ps: 0
+      # Stage 3 CV bias force constant (unused when cv_equil_ps is 0).
+      cv_equil_k_cv: 50.0
+      # Stage 3 Cartesian bias force constant (unused when cv_equil_ps is 0).
+      cv_equil_k_cart: 10.0
+      # Stage 1 minimization steps.
+      cv_equil_minimize_steps: 5000
+      # Stage 2 thermalization length (ps).
+      cv_equil_thermalize_ps: 5
+      # CA restraint force constant in stages 1-2.
+      cv_equil_ca_restraint_k: 100.0
+
+      # CHOICE: production harmonic bias on the RMSD to the window's image (kcal/mol/A^2).
+      force_constant: 5.0
+      # CHOICE: total MD per window (ns); a short starting value (the AdK PMFs used 10-20 ns per window);
+      # check window overlap and PMF convergence for your system.
+      simulation_ns: 5
+      # CHOICE: leading MD per window discarded before MBAR (ns); the AdK example kept the last 5 ns.
+      equil_ns: 2
+      walltime: "06:00:00"   # CHOICE: SLURM wall time per window job (HH:MM:SS); size it to finish simulation_ns (AdK: 24 h)
+
+# Ligand (disabled by default)
+
+# Set enabled: true for a protein-ligand complex. The ligand is grafted from source_pdb onto
+# every node and parameterized from topology (a CHARMM .str file).
+ligand:
+  enabled: false
+  source_pdb: null
+  resname: null
+  resid: null
+  topology: null
+  grafting:
+    # MDAnalysis selection the nodes are superposed on before grafting (e.g. CA atoms of a rigid core).
+    superimpose_selection: null
+  # Optional flat-bottom restraints: each ligand_selection stays within upper_wall (A) of its protein_selection.
+  restraints:
+    type: "flat_bottom_distance"
+    pairs: []
+    wall_constant: 10.0  # kcal/mol/A^2
+  # REQUIRED when ligand.enabled is true: per-node ligand pose check of the holo prep
+  # (scripts/SMwST/prep/basin_check.py; criteria C1-C5 in its docstring). MDAnalysis selections.
+  basin_check:
+    core_selection: null         # Cα set every frame is aligned on (rigid core)
+    ligand_heavy: null           # ligand heavy atoms
+    ligand_groups:
+      anchor: null               # ligand atoms that must stay held by >=1 anchor site (C1, C3)
+      trap: null                 # ligand atoms checked for persistent contact with the trap site (C4)
+      pocket: null               # ligand atoms whose COM distance to the pocket is the openness readout (C4, C5)
+    pocket_selection: null       # protein atoms whose COM defines the pocket
+    trap_site_selection: null    # protein atoms of the trap site (C4)
+    anchor_sites: null           # mapping label -> protein selection; labels are the JSON site keys
+    thresholds:
+      salt_cut_A: null                  # anchor-group .. anchor-site contact distance (A)
+      tether_cut_A: null                # loose first-shell contact (A) accepted when the sites have receded (C3 tethered tier)
+      trap_cut_A: null                  # trap-group .. trap-site contact distance (A)
+      com_drift_floor_A: null           # absolute floor for a significant ligand-COM shift (A, C1)
+      com_drift_k: null                 # COM shift counts as drift only if > k * its fluctuation (C1)
+      anchor_trend_tol_A_per_ns: null   # nearest anchor distance trending faster than this (A/ns) = still settling or moving outward
+      anchor_bound_frac: null           # fraction of the window an anchor site must be held (C3)
+      trap_frac: null                   # trap-site occupancy above this (with the pocket group out of its band) = C4 FAIL
+      fallback_window_frac: null        # window = last fraction of the trajectory when --window-ps does not fit
+    openness_band:               # pocket-group .. pocket distance band, linear in node index (C4, C5)
+      node0_center_A: null       # band center at node 0 (A)
+      last_node_center_A: null   # band center at the last node (A)
+      half_width_A: null
+  # REQUIRED when ligand.enabled is true: joint protein+ligand medoid seed for holo umbrella sampling
+  # (scripts/Umbrella_Sampling/prep/refresh_ligand_medoid.py); ligand heavy atoms come from basin_check.ligand_heavy,
+  # the Cα alignment set from system.n_residues.
+  medoid:
+    salt_bridge_sidechain_selection: null  # protein half of the joint medoid selection (side-chain heavy atoms)
+    salt_bridge_probes: null               # mapping label -> charged side-chain tip; CSV column sb_<label>
+    probe_target: null                     # ligand atoms the probes are measured to
+    mobility_groups: null                  # mapping label -> ligand atoms; CSV column <label>_rmsf
+
+# SLURM defaults for SMwST
+
+# Site-specific. Null values come from the environment (SBATCH_ACCOUNT, AFPATH_{CPU,GPU}_{CLUSTER,PARTITION};
+# see configs/site.example.sh); a value here overrides the environment.
+slurm:
+  account: null            # null: sbatch uses SBATCH_ACCOUNT
+  # Long-running CPU job that drives the SMwST iterations.
+  coordinator:
+    cluster: null          # null: AFPATH_CPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_CPU_PARTITION, else the site default
+    time: "24:00:00"
+    cpus: 1
+  # One short GPU job per image per iteration (time = walltime per job).
+  node_job:
+    cluster: null          # null: AFPATH_GPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_GPU_PARTITION, else the site default
+    time: "00:15:00"
+    cpus_per_task: 4
+  # Resubmissions of a failed node job.
+  max_retries: 3
+  # Job-state polling interval (s).
+  poll_interval_s: 60

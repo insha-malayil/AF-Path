@@ -1,0 +1,172 @@
+# 04_equilibrate.namd
+# Multi-phase equilibration: heating NVT -> NPT with decreasing backbone restraints.
+#
+# Phase 1:  50 ps  NVT heating 0->300K, backbone = 10 kcal/mol/A^2
+# Phase 2:  50 ps  NVT at 300K,         backbone =  5 kcal/mol/A^2
+# Phase 3: 100 ps  NPT at 300K/1atm,    backbone =  1 kcal/mol/A^2
+# Phase 4: 100 ps  NPT,                 backbone =  0.1 kcal/mol/A^2
+# Phase 5: 200 ps  NPT,                 no restraints
+# Total:   500 ps (default, configurable via environment variables)
+#
+# All parameters passed via environment variables from 04_submit_equilibrate.sh (or propagation_prep.py).
+
+# ============================================================
+# Paths (from environment)
+# ============================================================
+set toppar_dir $env(TOPPAR_DIR)
+set struct_dir $env(STRUCT_DIR)
+set node_idx   $env(NODE_IDX)
+set eq_steps1  $env(EQ_STEPS1)
+set eq_steps2  $env(EQ_STEPS2)
+set eq_steps3  $env(EQ_STEPS3)
+set eq_steps4  $env(EQ_STEPS4)
+set eq_steps5  $env(EQ_STEPS5)
+
+set node_label [format "node_%02d" $node_idx]
+puts "=== Equilibrating $node_label ==="
+
+# ============================================================
+# Structure & coordinates (from minimization output)
+# ============================================================
+structure        $struct_dir/${node_label}_ion.psf
+coordinates      $struct_dir/${node_label}_ion.pdb
+bincoordinates   $struct_dir/${node_label}_min.coor
+extendedSystem   $struct_dir/${node_label}_min.xsc
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm   on
+parameters       $toppar_dir/par_all36m_prot.prm
+parameters       $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files below
+# cover a nucleotide ligand; replace them if your ligand needs other parameter files.
+if { [info exists env(LIGAND_ENABLED)] && $env(LIGAND_ENABLED) == "true" } {
+    parameters   $env(LIGAND_TOPPAR)
+    parameters   $toppar_dir/par_all36_na.prm
+    parameters   $toppar_dir/toppar_all36_na_nad_ppi.str
+}
+mergeCrossterms  yes
+
+# ============================================================
+# Nonbonded
+# ============================================================
+exclude          scaled1-4
+1-4scaling       1.0
+switching        on
+switchdist       10.0
+cutoff           12.0
+pairlistdist     14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME              yes
+PMEGridSpacing   1.0
+wrapAll          on
+margin           5.0
+
+# ============================================================
+# Integrator
+# ============================================================
+timestep         2.0
+rigidBonds       all
+nonbondedFreq    1
+fullElectFrequency 2
+stepspercycle    10
+firsttimestep    0
+CUDASOAintegrate on
+
+# ============================================================
+# Thermostat (Langevin)
+# ============================================================
+langevin         on
+langevinDamping  1.0
+langevinHydrogen off
+
+# ============================================================
+# Output
+# ============================================================
+outputname       $struct_dir/${node_label}_eq
+outputEnergies   5000
+outputTiming     5000
+restartfreq      25000
+dcdfreq          25000
+dcdUnitCell      yes
+
+# ============================================================
+# Backbone restraints
+# ============================================================
+constraints      on
+consRef          $struct_dir/${node_label}_ion.pdb
+consKFile        $struct_dir/${node_label}_constraints.pdb
+consKCol         B
+
+# ============================================================
+# Optional CV restraint during equilibration (holo propagation only)
+# ============================================================
+# EQUIL_CV_RESTRAIN=true (set by propagation_prep.py): hold the path CVs (+ endpoint anchor) throughout.
+if { [info exists env(EQUIL_CV_RESTRAIN)] && $env(EQUIL_CV_RESTRAIN) == "true" } {
+    colvars          on
+    colvarsConfig    $struct_dir/${node_label}_colvars.conf
+    puts "--- Equilibration CV restraint ON (path CVs + anchor held) ---"
+}
+
+# ============================================================
+# Phase 1: Heating NVT (0 -> 300K)
+#          backbone = 10 kcal/mol/A^2
+# ============================================================
+puts "--- Phase 1: Heating NVT 0->300K, backbone = 10 kcal/mol/A^2 ---"
+temperature      0
+constraintScaling 10.0
+
+# Ramp the thermostat to the target in 25 equal steps (12 K -> 300 K by default)
+for {set i 1} {$i <= 25} {incr i} {
+    set target_temp [expr {([info exists env(SIM_TEMP)] ? $env(SIM_TEMP) : 300) * $i / 25.0}]
+    langevinTemp $target_temp
+    run [expr {$eq_steps1 / 25}]
+}
+
+# ============================================================
+# Phase 2: NVT at 300K
+#          backbone = 5 kcal/mol/A^2
+# ============================================================
+puts "--- Phase 2: NVT 300K, backbone = 5 kcal/mol/A^2 ---"
+constraintScaling 5.0
+# Thermostat/barostat temperature (K): SIM_TEMP from the environment (config md.temperature_K), else 300.
+if {[info exists env(SIM_TEMP)]} {langevinTemp $env(SIM_TEMP)} else {langevinTemp     300}
+run              $eq_steps2
+
+# ============================================================
+# Phase 3: NPT at 300K, 1 atm
+#          backbone = 1 kcal/mol/A^2
+# ============================================================
+puts "--- Phase 3: NPT, backbone = 1 kcal/mol/A^2 ---"
+useGroupPressure      yes
+useFlexibleCell       no
+langevinPiston        on
+langevinPistonTarget  1.01325
+langevinPistonPeriod  100
+langevinPistonDecay   50
+if {[info exists env(SIM_TEMP)]} {langevinPistonTemp $env(SIM_TEMP)} else {langevinPistonTemp    300}
+constraintScaling     1.0
+run              $eq_steps3
+
+# ============================================================
+# Phase 4: NPT
+#          backbone = 0.1 kcal/mol/A^2
+# ============================================================
+puts "--- Phase 4: NPT, backbone = 0.1 kcal/mol/A^2 ---"
+constraintScaling 0.1
+run              $eq_steps4
+
+# ============================================================
+# Phase 5: NPT, no restraints
+# ============================================================
+puts "--- Phase 5: NPT, no restraints ---"
+constraintScaling 0.0
+run              $eq_steps5
+
+puts "=== Equilibration complete for $node_label ==="

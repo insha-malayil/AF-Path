@@ -1,0 +1,428 @@
+* AP5A topology for CHARMM36
+* P1,P5-di(adenosine-5')pentaphosphate
+* Built from CHARMM36 nucleotide components (ATP, NAD+)
+* Requires: top_all36_na.rtf, par_all36_na.prm, toppar_all36_na_nad_ppi.str
+*
+
+read rtf card append
+* AP5A topology
+*
+31  1
+
+! Pyrophosphate phosphorus (from par_all36_na.prm MASS section)
+! Included here for psfgen compatibility (psfgen cannot read PRM files)
+MASS  -1  P3        30.97400 ! pyrophosphate phosphorus
+
+RESI AP5        -5.00  ! P1,P5-di(adenosine-5')pentaphosphate
+                       ! from PDB 1AKE (adenylate kinase inhibitor)
+                       ! atom names follow PDB convention
+                       ! total charge = -5 (all 5 phosphates internal, no terminal)
+!
+! ============================================================
+! Adenosine A: adenine base
+! ============================================================
+GROUP                  !
+ATOM N9A  NN2    -0.05 !        N6A
+ATOM C4A  CN5     0.43 !       /   \
+ATOM N3A  NN3A   -0.75 !   H61A    H62A
+ATOM C2A  CN4     0.50 !       \   /
+ATOM H2A  HN3     0.13 !        C6A
+ATOM N1A  NN3A   -0.74 !       // \
+ATOM C6A  CN2     0.46 !      N1A  C5A
+ATOM N6A  NN1    -0.77 !      |    ||
+ATOM H61A HN1     0.38 !      C2A  N7A
+ATOM H62A HN1     0.38 !      |    |
+ATOM C5A  CN5     0.28 !      H2A  C8A
+ATOM N7A  NN4    -0.71 !       \   |
+ATOM C8A  CN4     0.34 !       N3A H8A
+ATOM H8A  HN3     0.12 !        \ /
+                       !        C4A
+                       !         |
+                       !        N9A
+                       !         |
+! ============================================================
+! Adenosine A: ribose F
+! ============================================================
+GROUP                  !
+ATOM C1F  CN7B    0.16 !       (base)
+ATOM H1F  HN7     0.09 !         |
+ATOM O4F  ON6B   -0.50 !   H1F--C1F
+ATOM C4F  CN7     0.16 !        / \
+ATOM H4F  HN7     0.09 !      O4F  C2F--O2F--H2FB
+GROUP                  !      |    |
+ATOM C5F  CN8B   -0.08 !      C4F  C3F--O3F--H3TF
+ATOM H5FA HN8     0.09 !      |    |
+ATOM H5FB HN8     0.09 !      C5F  H3F
+GROUP                  !     / \
+ATOM C2F  CN7B    0.14 !  H5FA H5FB
+ATOM H2FA HN7     0.09 !
+ATOM O2F  ON5    -0.66 !
+ATOM H2FB HN5     0.43 !
+GROUP                  !
+ATOM C3F  CN7     0.14 !
+ATOM H3F  HN7     0.09 !
+ATOM O3F  ON5    -0.66 !
+ATOM H3TF HN5     0.43 !
+!
+! ============================================================
+! Pentaphosphate chain: PA
+! ============================================================
+GROUP                  !
+ATOM O5F  ON2    -0.62 !  ribose_F--O5F
+ATOM PA   P       1.50 !              \
+ATOM O1A  ON3    -0.82 !            O1A-PA-O2A
+ATOM O2A  ON3    -0.82 !                |
+ATOM O3A  ON2    -0.76 !               O3A
+                       !                |
+! ============================================================
+! Pentaphosphate chain: PB
+! ============================================================
+GROUP                  !
+ATOM PB   P3      1.50 !               PB
+ATOM O1B  ON3    -0.82 !              / \
+ATOM O2B  ON3    -0.82 !           O1B   O2B
+ATOM O3B  ON2    -0.87 !                |
+                       !               O3B
+                       !                |
+! ============================================================
+! Pentaphosphate chain: PG (central)
+! ============================================================
+GROUP                  !
+ATOM PG   P3      1.50 !               PG
+ATOM O1G  ON3    -0.82 !              / \
+ATOM O2G  ON3    -0.82 !           O1G   O2G
+ATOM O3G  ON2    -0.87 !                |
+                       !               O3G
+                       !                |
+! ============================================================
+! Pentaphosphate chain: PD
+! ============================================================
+GROUP                  !
+ATOM PD   P3      1.50 !               PD
+ATOM O1D  ON3    -0.82 !              / \
+ATOM O2D  ON3    -0.82 !           O1D   O2D
+ATOM O3D  ON2    -0.76 !                |
+                       !               O3D
+                       !                |
+! ============================================================
+! Pentaphosphate chain: PE
+! ============================================================
+GROUP                  !
+ATOM PE   P       1.50 !               PE
+ATOM O1E  ON3    -0.82 !              / \
+ATOM O2E  ON3    -0.82 !           O1E   O2E
+ATOM O5J  ON2    -0.62 !                |
+                       !               O5J
+                       !                |
+! ============================================================
+! Adenosine B: ribose J
+! ============================================================
+GROUP                  !
+ATOM C5J  CN8B   -0.08 !            C5J
+ATOM H5JA HN8     0.09 !           / \
+ATOM H5JB HN8     0.09 !        H5JA H5JB
+GROUP                  !
+ATOM C4J  CN7     0.16 !       O4J--C4J
+ATOM H4J  HN7     0.09 !       |     \
+ATOM O4J  ON6B   -0.50 !       C1J   C5J
+ATOM C1J  CN7B    0.16 !       |
+ATOM H1J  HN7     0.09 !      (base)
+GROUP                  !
+ATOM C2J  CN7B    0.14 !
+ATOM H2JA HN7     0.09 !
+ATOM O2J  ON5    -0.66 !
+ATOM H2JB HN5     0.43 !
+GROUP                  !
+ATOM C3J  CN7     0.14 !
+ATOM H3J  HN7     0.09 !
+ATOM O3J  ON5    -0.66 !
+ATOM H3TJ HN5     0.43 !
+!
+! ============================================================
+! Adenosine B: adenine base
+! ============================================================
+GROUP                  !
+ATOM N9B  NN2    -0.05 !
+ATOM C4B  CN5     0.43 !        N6B
+ATOM N3B  NN3A   -0.75 !       /   \
+ATOM C2B  CN4     0.50 !   H61B    H62B
+ATOM H2B  HN3     0.13 !       \   /
+ATOM N1B  NN3A   -0.74 !        C6B
+ATOM C6B  CN2     0.46 !       // \
+ATOM N6B  NN1    -0.77 !      N1B  C5B
+ATOM H61B HN1     0.38 !      |    ||
+ATOM H62B HN1     0.38 !      C2B  N7B
+ATOM C5B  CN5     0.28 !      |    |
+ATOM N7B  NN4    -0.71 !      H2B  C8B
+ATOM C8B  CN4     0.34 !       \   |
+ATOM H8B  HN3     0.12 !       N3B H8B
+                       !        \ /
+                       !        C4B
+                       !         |
+                       !        N9B
+
+! ============================================================
+! BONDS
+! ============================================================
+!
+! --- Adenine A base ---
+BOND N9A  C1F
+BOND N9A  C4A
+BOND N9A  C8A
+BOND C4A  N3A
+BOND C4A  C5A
+BOND N3A  C2A
+BOND C2A  H2A
+BOND C2A  N1A
+BOND N1A  C6A
+BOND C6A  N6A
+BOND C6A  C5A
+BOND N6A  H61A
+BOND N6A  H62A
+BOND C5A  N7A
+BOND N7A  C8A
+BOND C8A  H8A
+!
+! --- Ribose F ---
+BOND C1F  H1F
+BOND C1F  O4F
+BOND C1F  C2F
+BOND O4F  C4F
+BOND C4F  H4F
+BOND C4F  C3F
+BOND C4F  C5F
+BOND C5F  H5FA
+BOND C5F  H5FB
+BOND C5F  O5F
+BOND C2F  H2FA
+BOND C2F  O2F
+BOND C2F  C3F
+BOND O2F  H2FB
+BOND C3F  H3F
+BOND C3F  O3F
+BOND O3F  H3TF
+!
+! --- Pentaphosphate ---
+BOND O5F  PA
+BOND PA   O1A
+BOND PA   O2A
+BOND PA   O3A
+BOND O3A  PB
+BOND PB   O1B
+BOND PB   O2B
+BOND PB   O3B
+BOND O3B  PG
+BOND PG   O1G
+BOND PG   O2G
+BOND PG   O3G
+BOND O3G  PD
+BOND PD   O1D
+BOND PD   O2D
+BOND PD   O3D
+BOND O3D  PE
+BOND PE   O1E
+BOND PE   O2E
+BOND PE   O5J
+!
+! --- Ribose J ---
+BOND O5J  C5J
+BOND C5J  H5JA
+BOND C5J  H5JB
+BOND C5J  C4J
+BOND C4J  H4J
+BOND C4J  O4J
+BOND C4J  C3J
+BOND O4J  C1J
+BOND C1J  H1J
+BOND C1J  C2J
+BOND C1J  N9B
+BOND C2J  H2JA
+BOND C2J  O2J
+BOND C2J  C3J
+BOND O2J  H2JB
+BOND C3J  H3J
+BOND C3J  O3J
+BOND O3J  H3TJ
+!
+! --- Adenine B base ---
+BOND N9B  C4B
+BOND N9B  C8B
+BOND C4B  N3B
+BOND C4B  C5B
+BOND N3B  C2B
+BOND C2B  H2B
+BOND C2B  N1B
+BOND N1B  C6B
+BOND C6B  N6B
+BOND C6B  C5B
+BOND N6B  H61B
+BOND N6B  H62B
+BOND C5B  N7B
+BOND N7B  C8B
+BOND C8B  H8B
+
+! ============================================================
+! DOUBLE BONDS (for planarity)
+! ============================================================
+! No DOUBLE statements: psfgen treats DOUBLE as a duplicate BOND and
+! creates self-loop angles. The BOND statements above define all
+! covalent bonds; ring planarity comes from the improper dihedrals below.
+
+! ============================================================
+! IMPROPER DIHEDRALS
+! ============================================================
+!
+! --- Adenine A (matches ATP improper ordering) ---
+IMPR N6A  C6A  H61A H62A  ! amino H planarity
+IMPR C6A  N1A  C5A  N6A   ! amino group out-of-plane
+!
+! --- Adenine B (matches ATP improper ordering) ---
+IMPR N6B  C6B  H61B H62B  ! amino H planarity
+IMPR C6B  N1B  C5B  N6B   ! amino group out-of-plane
+
+! ============================================================
+! DONORS and ACCEPTORS
+! ============================================================
+!
+! --- Adenine A ---
+DONO H62A N6A
+DONO H61A N6A
+ACCE N1A
+ACCE N3A
+ACCE N7A
+!
+! --- Ribose F ---
+DONO H2FB O2F
+DONO H3TF O3F
+ACCE O4F
+ACCE O2F
+ACCE O3F
+ACCE O5F
+!
+! --- Phosphates ---
+ACCE O1A  PA
+ACCE O2A  PA
+ACCE O3A
+ACCE O1B  PB
+ACCE O2B  PB
+ACCE O3B
+ACCE O1G  PG
+ACCE O2G  PG
+ACCE O3G
+ACCE O1D  PD
+ACCE O2D  PD
+ACCE O3D
+ACCE O1E  PE
+ACCE O2E  PE
+!
+! --- Ribose J ---
+DONO H2JB O2J
+DONO H3TJ O3J
+ACCE O4J
+ACCE O2J
+ACCE O3J
+ACCE O5J
+!
+! --- Adenine B ---
+DONO H62B N6B
+DONO H61B N6B
+ACCE N1B
+ACCE N3B
+ACCE N7B
+
+! ============================================================
+! INTERNAL COORDINATES (IC table)
+! ============================================================
+! Placeholder values (0.0000) for build; use IC GENERATE / IC PARAM
+! after reading coordinates to fill in proper geometry.
+!
+! --- Adenine A base ---
+IC  C4A  N9A  C1F  O4F    0.0000  0.00    0.0  0.00  0.0000
+IC  C8A  N9A  C1F  O4F    0.0000  0.00  180.0  0.00  0.0000
+IC  N9A  C4A  N3A  C2A    0.0000  0.00    0.0  0.00  0.0000
+IC  C5A  C4A  N3A  C2A    0.0000  0.00  180.0  0.00  0.0000
+IC  C4A  N3A  C2A  N1A    0.0000  0.00    0.0  0.00  0.0000
+IC  N3A  C2A  N1A  C6A    0.0000  0.00    0.0  0.00  0.0000
+IC  C2A  N1A  C6A  C5A    0.0000  0.00    0.0  0.00  0.0000
+IC  N1A  C6A  N6A  H61A   0.0000  0.00    0.0  0.00  0.0000
+IC  H62A N6A  C6A  N1A    0.0000  0.00  180.0  0.00  0.0000
+IC  N1A  C6A  C5A  N7A    0.0000  0.00  180.0  0.00  0.0000
+IC  C6A  C5A  N7A  C8A    0.0000  0.00  180.0  0.00  0.0000
+IC  C5A  N7A  C8A  N9A    0.0000  0.00    0.0  0.00  0.0000
+IC  N3A  C2A  *C2A H2A    0.0000  0.00  180.0  0.00  0.0000
+IC  N7A  C8A  *C8A H8A    0.0000  0.00  180.0  0.00  0.0000
+!
+! --- Ribose F ---
+IC  N9A  C1F  C2F  C3F    0.0000  0.00  180.0  0.00  0.0000
+IC  C1F  C2F  C3F  C4F    0.0000  0.00    0.0  0.00  0.0000
+IC  C2F  C3F  C4F  O4F    0.0000  0.00    0.0  0.00  0.0000
+IC  C3F  C4F  O4F  C1F    0.0000  0.00    0.0  0.00  0.0000
+IC  C3F  C4F  C5F  O5F    0.0000  0.00  180.0  0.00  0.0000
+IC  O4F  C4F  C5F  O5F    0.0000  0.00    0.0  0.00  0.0000
+IC  O4F  C1F  *C1F H1F    0.0000  0.00  120.0  0.00  0.0000
+IC  C3F  C4F  *C4F H4F    0.0000  0.00  120.0  0.00  0.0000
+IC  C1F  C2F  *C2F H2FA   0.0000  0.00  120.0  0.00  0.0000
+IC  C2F  C3F  *C3F H3F    0.0000  0.00  120.0  0.00  0.0000
+IC  C4F  C5F  *C5F H5FA   0.0000  0.00  120.0  0.00  0.0000
+IC  H5FA C5F  *C5F H5FB   0.0000  0.00  120.0  0.00  0.0000
+IC  C1F  C2F  O2F  H2FB   0.0000  0.00  180.0  0.00  0.0000
+IC  C2F  C3F  O3F  H3TF   0.0000  0.00  180.0  0.00  0.0000
+!
+! --- Phosphate chain ---
+IC  C4F  C5F  O5F  PA     0.0000  0.00  180.0  0.00  0.0000
+IC  C5F  O5F  PA   O3A    0.0000  0.00  180.0  0.00  0.0000
+IC  O5F  PA   O3A  PB     0.0000  0.00  180.0  0.00  0.0000
+IC  O5F  PA   *PA  O1A    0.0000  0.00  120.0  0.00  0.0000
+IC  O5F  PA   *PA  O2A    0.0000  0.00 -120.0  0.00  0.0000
+IC  PA   O3A  PB   O3B    0.0000  0.00  180.0  0.00  0.0000
+IC  O3A  PB   *PB  O1B    0.0000  0.00  120.0  0.00  0.0000
+IC  O3A  PB   *PB  O2B    0.0000  0.00 -120.0  0.00  0.0000
+IC  PB   O3B  PG   O3G    0.0000  0.00  180.0  0.00  0.0000
+IC  O3B  PG   *PG  O1G    0.0000  0.00  120.0  0.00  0.0000
+IC  O3B  PG   *PG  O2G    0.0000  0.00 -120.0  0.00  0.0000
+IC  PG   O3G  PD   O3D    0.0000  0.00  180.0  0.00  0.0000
+IC  O3G  PD   *PD  O1D    0.0000  0.00  120.0  0.00  0.0000
+IC  O3G  PD   *PD  O2D    0.0000  0.00 -120.0  0.00  0.0000
+IC  PD   O3D  PE   O5J    0.0000  0.00  180.0  0.00  0.0000
+IC  O3D  PE   *PE  O1E    0.0000  0.00  120.0  0.00  0.0000
+IC  O3D  PE   *PE  O2E    0.0000  0.00 -120.0  0.00  0.0000
+IC  PE   O5J  C5J  C4J    0.0000  0.00  180.0  0.00  0.0000
+!
+! --- Ribose J ---
+IC  O5J  C5J  C4J  C3J    0.0000  0.00  180.0  0.00  0.0000
+IC  C5J  C4J  O4J  C1J    0.0000  0.00    0.0  0.00  0.0000
+IC  C5J  C4J  C3J  C2J    0.0000  0.00    0.0  0.00  0.0000
+IC  C4J  C3J  C2J  C1J    0.0000  0.00    0.0  0.00  0.0000
+IC  C3J  C2J  C1J  O4J    0.0000  0.00    0.0  0.00  0.0000
+IC  O4J  C1J  N9B  C4B    0.0000  0.00    0.0  0.00  0.0000
+IC  O4J  C4J  *C4J H4J    0.0000  0.00  120.0  0.00  0.0000
+IC  O4J  C1J  *C1J H1J    0.0000  0.00  120.0  0.00  0.0000
+IC  C1J  C2J  *C2J H2JA   0.0000  0.00  120.0  0.00  0.0000
+IC  C2J  C3J  *C3J H3J    0.0000  0.00  120.0  0.00  0.0000
+IC  C4J  C5J  *C5J H5JA   0.0000  0.00  120.0  0.00  0.0000
+IC  H5JA C5J  *C5J H5JB   0.0000  0.00  120.0  0.00  0.0000
+IC  C1J  C2J  O2J  H2JB   0.0000  0.00  180.0  0.00  0.0000
+IC  C2J  C3J  O3J  H3TJ   0.0000  0.00  180.0  0.00  0.0000
+!
+! --- Adenine B base ---
+IC  C4B  N9B  C1J  O4J    0.0000  0.00    0.0  0.00  0.0000
+IC  C8B  N9B  C1J  O4J    0.0000  0.00  180.0  0.00  0.0000
+IC  N9B  C4B  N3B  C2B    0.0000  0.00    0.0  0.00  0.0000
+IC  C5B  C4B  N3B  C2B    0.0000  0.00  180.0  0.00  0.0000
+IC  C4B  N3B  C2B  N1B    0.0000  0.00    0.0  0.00  0.0000
+IC  N3B  C2B  N1B  C6B    0.0000  0.00    0.0  0.00  0.0000
+IC  C2B  N1B  C6B  C5B    0.0000  0.00    0.0  0.00  0.0000
+IC  N1B  C6B  N6B  H61B   0.0000  0.00    0.0  0.00  0.0000
+IC  H62B N6B  C6B  N1B    0.0000  0.00  180.0  0.00  0.0000
+IC  N1B  C6B  C5B  N7B    0.0000  0.00  180.0  0.00  0.0000
+IC  C6B  C5B  N7B  C8B    0.0000  0.00  180.0  0.00  0.0000
+IC  C5B  N7B  C8B  N9B    0.0000  0.00    0.0  0.00  0.0000
+IC  N3B  C2B  *C2B H2B    0.0000  0.00  180.0  0.00  0.0000
+IC  N7B  C8B  *C8B H8B    0.0000  0.00  180.0  0.00  0.0000
+
+PATC FIRS NONE LAST NONE
+
+END
+read param card flex append
+* No parameters are added here: AP5A bonded terms come from par_all36_na.prm and toppar_all36_na_nad_ppi.str.
+END

@@ -1,0 +1,138 @@
+# 05_cv_equil.namd
+# CV-restrained NPT equilibration at target string node values.
+# This is the final prep step. Output files are the starting point for SMwST.
+#
+# NPT at 300K / 1 atm, no backbone restraints, CVs restrained via colvars.
+#
+# All parameters passed via environment variables from 05_submit_cv_equil.sh (or propagation_prep.py).
+
+# ============================================================
+# Paths (from environment)
+# ============================================================
+set toppar_dir  $env(TOPPAR_DIR)
+set struct_dir  $env(STRUCT_DIR)
+set node_idx    $env(NODE_IDX)
+set cveq_steps  $env(CVEQ_STEPS)
+
+set node_label [format "node_%02d" $node_idx]
+puts "=== CV equilibration: $node_label ==="
+
+# ============================================================
+# Structure & coordinates (from equilibration output)
+# ============================================================
+structure        $struct_dir/${node_label}_ion.psf
+coordinates      $struct_dir/${node_label}_ion.pdb
+bincoordinates   $struct_dir/${node_label}_eq.coor
+binvelocities    $struct_dir/${node_label}_eq.vel
+extendedSystem   $struct_dir/${node_label}_eq.xsc
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm   on
+parameters       $toppar_dir/par_all36m_prot.prm
+parameters       $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files below
+# cover a nucleotide ligand; replace them if your ligand needs other parameter files.
+if { [info exists env(LIGAND_ENABLED)] && $env(LIGAND_ENABLED) == "true" } {
+    parameters   $env(LIGAND_TOPPAR)
+    parameters   $toppar_dir/par_all36_na.prm
+    parameters   $toppar_dir/toppar_all36_na_nad_ppi.str
+}
+mergeCrossterms  yes
+
+# ============================================================
+# Nonbonded
+# ============================================================
+exclude          scaled1-4
+1-4scaling       1.0
+switching        on
+switchdist       10.0
+cutoff           12.0
+pairlistdist     14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME              yes
+PMEGridSpacing   1.0
+wrapAll          on
+margin           5.0
+
+# ============================================================
+# Integrator
+# ============================================================
+timestep         2.0
+rigidBonds       all
+nonbondedFreq    1
+fullElectFrequency 2
+stepspercycle    10
+firsttimestep    0
+CUDASOAintegrate on
+
+# ============================================================
+# Thermostat (Langevin)
+# ============================================================
+langevin         on
+langevinDamping  1.0
+# Thermostat/barostat temperature (K): SIM_TEMP from the environment (config md.temperature_K), else 300.
+if {[info exists env(SIM_TEMP)]} {langevinTemp $env(SIM_TEMP)} else {langevinTemp     300}
+langevinHydrogen off
+
+# ============================================================
+# Barostat (Langevin piston, NPT)
+# ============================================================
+useGroupPressure      yes
+useFlexibleCell       no
+langevinPiston        on
+langevinPistonTarget  1.01325
+langevinPistonPeriod  100
+langevinPistonDecay   50
+if {[info exists env(SIM_TEMP)]} {langevinPistonTemp $env(SIM_TEMP)} else {langevinPistonTemp    300}
+
+# ============================================================
+# Output
+# ============================================================
+outputname       $struct_dir/${node_label}_cveq
+outputEnergies   5000
+outputTiming     5000
+restartfreq      25000
+dcdfreq          5000
+dcdUnitCell      yes
+
+# ============================================================
+# Collective variables (harmonic biases at target CV values)
+# ============================================================
+colvars          on
+colvarsConfig    $struct_dir/${node_label}_colvars.conf
+
+# Ligand restraints (holo systems only)
+if { [info exists env(LIGAND_COLVARS_CONF)] } {
+    colvarsConfig  $env(LIGAND_COLVARS_CONF)
+}
+
+# ============================================================
+# Optional ligand positional restraint (LIGAND_ENABLED=true and node_NN_ligand_constraints.pdb,
+# from generate_ligand_constraints.py --phase pre05): k = LIG_CONSREF_K (prep.cv_equil.ligand_consref_k, default 1.0).
+# ============================================================
+if { [info exists env(LIGAND_ENABLED)] && $env(LIGAND_ENABLED) == "true"
+        && [file exists $struct_dir/${node_label}_ligand_constraints.pdb] } {
+    constraints       on
+    consRef           $struct_dir/${node_label}_ion.pdb
+    consKFile         $struct_dir/${node_label}_ligand_constraints.pdb
+    consKCol          B
+    constraintScaling $env(LIG_CONSREF_K)
+    puts "--- Ligand positional restraint ON (k=$env(LIG_CONSREF_K)) ---"
+} else {
+    puts "--- Ligand positional restraint OFF (free ligand: no constraints file) ---"
+}
+
+# ============================================================
+# Run
+# ============================================================
+puts "--- Running CV-restrained NPT ($cveq_steps steps) ---"
+run              $cveq_steps
+
+puts "=== CV equilibration complete for $node_label ==="

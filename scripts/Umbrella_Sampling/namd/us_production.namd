@@ -1,0 +1,176 @@
+# us_production.namd
+# Per-window US production: runs total_steps of NPT MD with a single harmonic
+# bias on rmsd-to-spline-image. Starting coords come from the equilibrated
+# image_<i>_eq.{coor,vel,xsc} files produced by equil_images.py.
+#
+# No CA position restraint during production. The only bias is the
+# rmsd-to-spline harmonic (k=k_prod, center 0). MBAR analysis reads
+# <outputname>.colvars.traj for the time-series of the biased coordinate.
+#
+# All paths + parameters passed via env vars from us_array.sbatch, or from
+# us_restart_array.sbatch in restart mode (adds RESTART_MODE, RESTART_PREFIX, LAST_STEP).
+# Both are written by prep/setup_us.py. Outputs: <OUTPUT_DIR>/image_<i>_us.*
+# (restart mode: image_<i>_us_part2.*, merged later by analyze/merge_us_parts.py).
+
+set image_idx $env(IMAGE_IDX)
+set node_idx $env(NODE_IDX)
+set toppar_dir $env(TOPPAR_DIR)
+set struct_dir $env(STRUCT_DIR)
+set output_dir $env(OUTPUT_DIR)
+
+set start_pdb $env(START_PDB)
+set start_coor $env(START_COOR)
+set start_vel $env(START_VEL)
+set start_xsc $env(START_XSC)
+
+set colvars_conf $env(COLVARS_CONF)
+
+set total_steps $env(TOTAL_STEPS)
+
+set node_label [format "node_%02d" $node_idx]
+set image_label [format "image_%03d" $image_idx]
+puts "=== US production: $image_label (topology from $node_label) ==="
+
+# ============================================================
+# Structure
+# ============================================================
+structure $struct_dir/${node_label}_ion.psf
+coordinates $start_pdb
+
+# Mode-aware start-of-run: from-scratch (equilibrated .coor/.vel/.xsc) vs
+# restart (.restart.coor/.restart.vel/.restart.xsc + colvarsInput + firsttimestep).
+# RESTART_MODE env var controlled by the calling sbatch.
+if {[info exists env(RESTART_MODE)] && $env(RESTART_MODE) eq "on"} {
+    set restart_prefix $env(RESTART_PREFIX)
+    bincoordinates ${restart_prefix}.restart.coor
+    binvelocities ${restart_prefix}.restart.vel
+    extendedSystem ${restart_prefix}.restart.xsc
+    set firsttimestep_val $env(LAST_STEP)
+    set outname "$output_dir/${image_label}_us_part2"
+    puts "=== RESTART mode: resuming from step $firsttimestep_val, outputname = $outname ==="
+} else {
+    bincoordinates $start_coor
+    binvelocities $start_vel
+    extendedSystem $start_xsc
+    set firsttimestep_val 0
+    set outname "$output_dir/${image_label}_us"
+}
+
+# ============================================================
+# Force field (CHARMM36m)
+# ============================================================
+paraTypeCharmm on
+parameters $toppar_dir/par_all36m_prot.prm
+parameters $toppar_dir/toppar_water_ions_namd_compatible.str
+
+# Ligand parameters (holo systems only). The two CHARMM36 nucleic-acid files
+# are loaded for the nucleotide ligand (AP5A); change them for other ligands.
+if { [info exists env(LIGAND_TOPPAR)] } {
+    parameters $env(LIGAND_TOPPAR)
+    parameters $toppar_dir/par_all36_na.prm
+    parameters $toppar_dir/toppar_all36_na_nad_ppi.str
+    puts "--- Loaded ligand parameters: $env(LIGAND_TOPPAR) ---"
+}
+mergeCrossterms yes
+
+# ============================================================
+# Nonbonded
+# ============================================================
+exclude scaled1-4
+1-4scaling 1.0
+switching on
+switchdist 10.0
+cutoff 12.0
+pairlistdist 14.0
+vdwForceSwitching on
+
+# ============================================================
+# PME & PBC
+# ============================================================
+PME yes
+PMEGridSpacing 1.0
+wrapAll on
+margin 5.0
+
+# ============================================================
+# Integrator
+# ============================================================
+timestep 2.0
+rigidBonds all
+nonbondedFreq 1
+fullElectFrequency 2
+stepspercycle 10
+firsttimestep $firsttimestep_val
+CUDASOAintegrate on
+
+# ============================================================
+# Thermostat (Langevin)
+# ============================================================
+langevin on
+langevinDamping 1.0
+# Thermostat/barostat temperature (K): SIM_TEMP from the environment (config md.temperature_K), else 300.
+if {[info exists env(SIM_TEMP)]} {langevinTemp $env(SIM_TEMP)} else {langevinTemp 300}
+langevinHydrogen off
+
+# ============================================================
+# Barostat (Langevin piston, NPT)
+# ============================================================
+useGroupPressure yes
+useFlexibleCell no
+langevinPiston on
+langevinPistonTarget 1.01325
+langevinPistonPeriod 100
+langevinPistonDecay 50
+if {[info exists env(SIM_TEMP)]} {langevinPistonTemp $env(SIM_TEMP)} else {langevinPistonTemp 300}
+
+# ============================================================
+# Output
+# ============================================================
+outputname $outname
+outputEnergies 5000
+outputTiming 5000
+restartfreq 25000
+dcdfreq 5000
+dcdUnitCell yes
+
+# ============================================================
+# Optional positional restraint on the ligand (holo only, when
+# ligand.us_restraint: positional). The force constant comes from the B column
+# of LIGAND_CONSTRAINTS_PDB.
+# ============================================================
+if { [info exists env(LIGAND_CONSTRAINTS_PDB)] } {
+    constraints on
+    consref $env(LIGAND_CONSREF)
+    conskfile $env(LIGAND_CONSTRAINTS_PDB)
+    conskcol B
+    constraintScaling 1.0
+    puts "--- Ligand positional restraints ON (1.0 kcal/mol/A^2) ---"
+}
+
+# ============================================================
+# Colvars (single rmsd-to-spline-image harmonic for US bias)
+# ============================================================
+# All colvarsConfig calls must come before colvarsInput.
+colvars on
+colvarsConfig $colvars_conf
+
+# Ligand distance colvars (holo systems only): flat-bottom walls, or zero-force
+# monitors when ligand.restraints.apply_walls is false (file written by
+# scripts/SMwST/prep/02_generate_colvars.py).
+if { [info exists env(LIGAND_COLVARS_CONF)] } {
+    colvarsConfig $env(LIGAND_COLVARS_CONF)
+    puts "--- Ligand pocket colvars loaded: $env(LIGAND_COLVARS_CONF) ---"
+}
+
+if {[info exists env(RESTART_MODE)] && $env(RESTART_MODE) eq "on"} {
+    colvarsInput ${restart_prefix}.restart.colvars.state
+}
+
+# ============================================================
+# Run
+# ============================================================
+puts "--- US production: running $total_steps steps ---"
+run $total_steps
+
+# Completion marker, matched as exact text by us_validate.sbatch and us_restart_validate.sbatch.
+puts "=== US production complete for $image_label ==="

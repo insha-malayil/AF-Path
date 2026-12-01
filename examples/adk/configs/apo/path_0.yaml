@@ -1,0 +1,145 @@
+## Path_0 config: linear Cartesian morph control for apo Path A (same geometric CVs)
+## Frame source: linear interpolation of the 4AKE (open) and 1AKE (closed) crystals (no AlphaFold, no node selection)
+## Downstream: SMwST, umbrella sampling (same stages as Path A)
+## Usage (from the project root):
+##   Frame generation:  linear Cartesian morph of the two crystals, examples/adk/scripts/path0/ (README.md there)
+##   SMwST prep:        sbatch scripts/SMwST/prep/01_run_build_all.sh results/adk/apo/Path_0 examples/adk/configs/apo/path_0.yaml
+##   SMwST run:         bash scripts/SMwST/slurm/submit_coordinator.sh results/adk/apo/Path_0 examples/adk/configs/apo/path_0.yaml
+
+path_name: "Path_0"
+description: "Linear Cartesian morph control for apo Path A (same CVs as Path A)"
+
+system:
+  n_residues: 214
+  ref_open: "examples/adk/inputs/apo/open_4ake.pdb"
+  ref_closed: "examples/adk/inputs/apo/closed_1ake.pdb"
+
+cv:
+  type: "geometric"
+  names: ["theta_NMP", "theta_LID"]
+  definition_files:
+    theta_NMP: "examples/adk/inputs/cv_definitions/q1_config.json"
+    theta_LID: "examples/adk/inputs/cv_definitions/q2_config.json"
+
+# Linear Morph: Cartesian interpolation of the crystal endpoints
+
+linear_morph:
+  n_frames: 25                                                # number of frames; must equal smwst.num_images
+  # Endpoints: the same reference crystals that Path A uses as its end nodes.
+  endpoint_open: "examples/adk/inputs/apo/open_4ake.pdb"
+  endpoint_closed: "examples/adk/inputs/apo/closed_1ake.pdb"
+  atom_set: "backbone"                                        # atoms interpolated: "ca" or "backbone" (N/CA/C/O)
+  align_selection: "ca"                                       # atoms for the Kabsch alignment (all Cα)
+  # Kabsch-align the closed crystal onto the open one before interpolating (removes rigid-body motion).
+  kabsch_align: true
+  output_structures_dir: "results/adk/apo/Path_0/SMwST/inputs/structures"
+  output_string_csv: "results/adk/apo/Path_0/SMwST/inputs/initial_string_25_nodes.csv"
+  output_diagnostics_dir: "results/adk/apo/Path_0/Node_Selection"
+  log_dir: "logs/adk/apo/path_0/node_prep"
+  cv_definitions: "examples/adk/inputs/cv_definitions/geometric_config.json"
+
+# MD temperature (K) for every NAMD stage: preparation, string, umbrella sampling and MBAR.
+md:
+  temperature_K: 300
+
+# SMwST Preparation
+
+prep:
+  # Same prep settings as path_a.yaml. Water padding (A).
+  solvate_padding: 15.0
+  ion_concentration: 0.15
+  his_patch_resids: [126, 134, 172]
+  minimize:
+    stage1_steps: 5000
+    stage2_steps: 5000
+    stage3_steps: 5000
+  equilibrate:
+    phase1_steps: 25000
+    phase2_steps: 25000
+    phase3_steps: 50000
+    phase4_steps: 50000
+    phase5_steps: 100000
+  cv_equil:
+    steps: 100000
+  slurm:
+    time_minimize: "01:00:00"
+    time_equilibrate: "03:00:00"
+    time_cv_equil: "02:00:00"
+    cpus_per_task: 4
+
+# SMwST Production
+
+smwst:
+  max_iter: 150          # total SMwST iterations; the optional MAX_ITER argument of submit_coordinator.sh overrides it
+  num_images: 25
+  num_swarms: 40
+  num_swarm_steps: 2500
+  kappa: 0.2
+  force_constants: "fixed"
+  default_force_constant: 0.5
+  force_constant_overrides:
+    theta_NMP: 1.0
+    theta_LID: 1.0
+  anchor_endpoints:
+    enabled: true
+    force_constant: 5.0
+
+# Umbrella Sampling
+
+umbrella_sampling:
+  cases:
+    run1:
+      description: "Per-image US on the Cartesian spline: k_prod=5, N=100, 15 ns/window, last 5 ns analyzed. Starting states = minimize + thermalize only (no CV-equil dual bias). Production bias on the RMSD to each spline image."
+      cv_method: "rmsd_to_image"
+      # Chosen from the converged path length so adjacent images stay about 0.6 A apart.
+      n_images: 100
+      spline_bc: "natural"
+
+      # Starting states: stage 1 minimizes and stage 2 thermalizes (5 ps) each
+      # spline image under a CA restraint. cv_equil_ps = 0 skips stage 3 (MD
+      # under a CV bias plus a Cartesian bias), so cv_equil_k_cv and
+      # cv_equil_k_cart are only used when cv_equil_ps > 0.
+      cv_equil_ps: 0
+      cv_equil_k_cv: 50.0
+      cv_equil_k_cart: 10.0
+      cv_equil_minimize_steps: 5000
+      cv_equil_thermalize_ps: 5
+      cv_equil_ca_restraint_k: 100.0
+
+      force_constant: 5.0
+      simulation_ns: 15      # ns per window
+      equil_ns: 10           # leading ns per window discarded before MBAR (the last 5 ns are kept)
+      walltime: "24:00:00"   # SLURM wall time per window job (HH:MM:SS); fits the full window in one job
+
+# Ligand (apo = disabled)
+
+ligand:
+  enabled: false
+  source_pdb: null
+  resname: null
+  resid: null
+  topology: null
+  grafting:
+    superimpose_selection: null
+  restraints:
+    type: "flat_bottom_distance"
+    pairs: []
+    wall_constant: 10.0
+
+# SLURM defaults for SMwST
+
+slurm:
+  account: null            # null: sbatch uses SBATCH_ACCOUNT
+  coordinator:
+    cluster: null          # null: AFPATH_CPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_CPU_PARTITION, else the site default
+    time: "24:00:00"
+    cpus: 1
+  node_job:
+    cluster: null          # null: AFPATH_GPU_CLUSTER, else the login cluster
+    partition: null        # null: AFPATH_GPU_PARTITION, else the site default
+    time: "00:15:00"
+    gpus: 1
+    cpus_per_task: 4
+  max_retries: 3
+  poll_interval_s: 60
